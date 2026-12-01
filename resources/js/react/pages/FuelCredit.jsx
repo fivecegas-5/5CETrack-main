@@ -215,7 +215,7 @@ export function FuelCredit({ root }) {
                             No active pump nozzles are configured for {root.dataset.branchName || 'this branch'}. <a className="font-bold underline" href="/setup">Open Station Setup to connect a nozzle to a tank.</a>
                         </div>}
                         <div className="grid gap-3 sm:grid-cols-2"><Field label="Liters"><Input min="0.001" name="liters" required step="0.001" type="number" /></Field><Field label="Monthly payment"><Input min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></Field></div>
-                        <div className="grid gap-3 sm:grid-cols-2"><Field label="First due date"><Input min={new Date().toISOString().slice(0, 10)} name="first_due_date" required type="date" /></Field><Field label="Agreement reference"><Input name="agreement_reference" /></Field></div>
+                        <Field label="First due date"><Input min={new Date().toISOString().slice(0, 10)} name="first_due_date" required type="date" /></Field>
                         <Button disabled={busy} type="submit">Create agreement</Button>
                     </form>
                 </Panel>
