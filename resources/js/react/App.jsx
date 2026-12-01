@@ -959,7 +959,13 @@ function App({ root }) {
                 workspaceUrl.searchParams.set(parameter, pageUrl.searchParams.get(parameter));
             }
         });
-        if (page === 'transactions') workspaceUrl.searchParams.set('per_page', '10');
+        const pageSizes = {
+            dashboard: '7',
+            transactions: '10',
+            deliveries: '5',
+            sales: '10',
+        };
+        if (pageSizes[page]) workspaceUrl.searchParams.set('per_page', pageSizes[page]);
         requestJson(workspaceUrl, { cache: 'no-store' })
             .then((data) => {
                 if (!cancelled) setWorkspace(data);

@@ -477,7 +477,7 @@ class CreditAndSalesImportTest extends TestCase
             'liters' => 2,
             'price_per_liter' => 50,
             'total_amount' => 100,
-            'sold_at' => now()->subDay(),
+            'sold_at' => now(),
             'recorded_by' => $manager->id,
             'status' => 'voided',
             'voided_by' => $manager->id,
