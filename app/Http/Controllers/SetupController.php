@@ -309,6 +309,41 @@ class SetupController extends Controller
         return back()->with('success', 'Tank status updated.');
     }
 
+    public function destroyTank(Request $request, FuelTank $tank): RedirectResponse
+    {
+        $tank = FuelTank::visibleTo($request->user())->whereKey($tank->id)->firstOrFail();
+
+        DB::transaction(function () use ($request, $tank): void {
+            $this->assertNoOpenShift((int) $tank->branch_id);
+            $lockedTank = FuelTank::query()->whereKey($tank->id)->lockForUpdate()->firstOrFail();
+            $hasHistory = $lockedTank->movements()
+                ->where(fn ($query) => $query
+                    ->where('movement_type', '!=', 'opening_balance')
+                    ->orWhere('signed_quantity_liters', '!=', 0))
+                ->exists()
+                || $lockedTank->deliveries()->exists()
+                || StockAdjustment::query()->where('fuel_tank_id', $lockedTank->id)->exists()
+                || $lockedTank->calibrationPoints()->exists()
+                || $lockedTank->nozzles()->whereHas('sales')->exists();
+
+            if ($hasHistory) {
+                throw ValidationException::withMessages([
+                    'tank' => 'This tank has linked operational history and cannot be deleted. Archive it to preserve the audit trail.',
+                ]);
+            }
+
+            $this->audit($request, 'fuel-tank.deleted', $lockedTank, $lockedTank->getAttributes(), null);
+            $lockedTank->movements()
+                ->where('movement_type', 'opening_balance')
+                ->where('signed_quantity_liters', 0)
+                ->delete();
+            $lockedTank->nozzles()->delete();
+            $lockedTank->delete();
+        });
+
+        return back()->with('success', 'Tank and unused connected nozzles permanently deleted.');
+    }
+
     public function updatePumpStatus(Request $request, FuelPump $pump): RedirectResponse
     {
         $pump = FuelPump::visibleTo($request->user())->whereKey($pump->id)->firstOrFail();
@@ -329,6 +364,28 @@ class SetupController extends Controller
         });
 
         return back()->with('success', 'Pump status updated.');
+    }
+
+    public function destroyPump(Request $request, FuelPump $pump): RedirectResponse
+    {
+        $pump = FuelPump::visibleTo($request->user())->whereKey($pump->id)->firstOrFail();
+
+        DB::transaction(function () use ($request, $pump): void {
+            $this->assertNoOpenShift((int) $pump->branch_id);
+            $lockedPump = FuelPump::query()->whereKey($pump->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedPump->nozzles()->whereHas('sales')->exists()) {
+                throw ValidationException::withMessages([
+                    'pump' => 'This pump has nozzles with recorded sales and cannot be deleted. Archive it to preserve the audit trail.',
+                ]);
+            }
+
+            $this->audit($request, 'fuel-pump.deleted', $lockedPump, $lockedPump->getAttributes(), null);
+            $lockedPump->nozzles()->delete();
+            $lockedPump->delete();
+        });
+
+        return back()->with('success', 'Pump and its unused nozzles permanently deleted.');
     }
 
     public function updateNozzleStatus(Request $request, FuelNozzle $nozzle): RedirectResponse

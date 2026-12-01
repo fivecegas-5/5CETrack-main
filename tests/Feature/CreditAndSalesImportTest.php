@@ -53,9 +53,32 @@ class CreditAndSalesImportTest extends TestCase
         ]);
 
         $export = $this->get(route('api.credit.customers.export'))->assertOk();
-        $this->assertStringContainsString('Name,Email,Phone', $export->streamedContent());
-        $this->assertStringContainsString('customer@example.test', $export->streamedContent());
-        $this->assertStringContainsString('imported@example.test', $export->streamedContent());
+        $this->assertStringContainsString('Name,Email,Phone,Agreements,Status', $export->streamedContent());
+        $this->assertStringContainsString('"Email Customer",customer@example.test,09170000000,0,Active', $export->streamedContent());
+        $this->assertStringContainsString('"Imported Customer",imported@example.test,09171111111,0,Active', $export->streamedContent());
+
+        $xlsxResponse = $this->get(route('api.credit.customers.export.xlsx'))->assertOk()
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            ->assertStreamed();
+        $xlsxPath = tempnam(sys_get_temp_dir(), 'fivece-credit-customers-test-');
+        $this->assertNotFalse($xlsxPath);
+        file_put_contents($xlsxPath, $xlsxResponse->streamedContent());
+        $xlsx = new \ZipArchive;
+        $this->assertTrue($xlsx->open($xlsxPath));
+        $worksheet = $xlsx->getFromName('xl/worksheets/sheet1.xml');
+        $styles = $xlsx->getFromName('xl/styles.xml');
+        $xlsx->close();
+        unlink($xlsxPath);
+        $this->assertNotFalse($worksheet);
+        $this->assertNotFalse($styles);
+        $this->assertStringContainsString('Name', $worksheet);
+        $this->assertStringContainsString('Agreements', $worksheet);
+        $this->assertStringContainsString('Imported Customer', $worksheet);
+        $this->assertStringContainsString('imported@example.test', $worksheet);
+        $this->assertStringContainsString('09171111111', $worksheet);
+        $this->assertStringContainsString('Active', $worksheet);
+        $this->assertStringContainsString('9B123A', $styles);
+        $this->assertStringContainsString('horizontal="center"', $styles);
 
         $this->postJson(route('api.credit.customers.import'), [
             'file' => UploadedFile::fake()->createWithContent(

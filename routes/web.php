@@ -102,12 +102,16 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         Route::post('/setup/tanks', [SetupController::class, 'storeTank'])->name('setup.tanks');
         Route::put('/setup/tanks/{tank}', [SetupController::class, 'updateTank'])
             ->name('setup.tanks.update');
+        Route::delete('/setup/tanks/{tank}', [SetupController::class, 'destroyTank'])
+            ->name('setup.tanks.destroy');
         Route::patch('/setup/tanks/{tank}/status', [SetupController::class, 'updateTankStatus'])
             ->name('setup.tanks.status');
         Route::post('/setup/nozzles', [SetupController::class, 'storeNozzle'])->name('setup.nozzles');
         Route::post('/setup/pumps', [SetupController::class, 'storePump'])->name('setup.pumps');
         Route::put('/setup/pumps/{pump}', [SetupController::class, 'updatePump'])
             ->name('setup.pumps.update');
+        Route::delete('/setup/pumps/{pump}', [SetupController::class, 'destroyPump'])
+            ->name('setup.pumps.destroy');
         Route::put('/setup/nozzles/{nozzle}', [SetupController::class, 'updateNozzle'])
             ->name('setup.nozzles.update');
         Route::patch('/setup/pumps/{pump}/status', [SetupController::class, 'updatePumpStatus'])
@@ -145,6 +149,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             ->name('api.credit.customers.index');
         Route::get('/api/credit/customers/export.csv', [FuelCreditController::class, 'exportCustomers'])
             ->name('api.credit.customers.export');
+        Route::get('/api/credit/customers/export.xlsx', [FuelCreditController::class, 'exportCustomersXlsx'])
+            ->name('api.credit.customers.export.xlsx');
         Route::post('/api/credit/customers/import', [FuelCreditController::class, 'importCustomers'])
             ->name('api.credit.customers.import');
         Route::post('/api/credit/customers', [FuelCreditController::class, 'storeCustomer'])

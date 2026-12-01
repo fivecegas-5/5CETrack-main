@@ -485,6 +485,7 @@ function SetupIconButton({ kind, label, className = '', ...props }) {
         save: 'border-emerald-700 bg-gradient-to-r from-emerald-600 to-emerald-800 text-white hover:from-emerald-700 hover:to-emerald-900',
         archive: 'border-transparent bg-transparent text-amber-700 hover:border-amber-200 hover:bg-amber-50',
         activate: 'border-emerald-700 bg-gradient-to-r from-emerald-600 to-emerald-800 text-white hover:from-emerald-700 hover:to-emerald-900',
+        delete: 'border-transparent bg-transparent text-rose-700 hover:border-rose-200 hover:bg-rose-50',
     };
 
     return <button aria-label={label} className={`grid size-10 shrink-0 place-items-center rounded-lg border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500 ${colors[kind]} ${className}`} title={label} type="button" {...props}><SetupActionIcon kind={kind} /></button>;
@@ -503,12 +504,16 @@ function SetupActionButton({ kind, label, className = '', type = 'button', ...pr
 function SetupPage({ data, activeBranchId, status, error }) {
     const [editingTankId, setEditingTankId] = useState(null);
     const [deletingProductId, setDeletingProductId] = useState(null);
+    const [deletingPumpId, setDeletingPumpId] = useState(null);
+    const [deletingTankId, setDeletingTankId] = useState(null);
     const formatLiters = (value) => `${new Intl.NumberFormat('en-PH', { maximumFractionDigits: 3 }).format(value)} L`;
     const selectedBranchId = data.activeBranchId || activeBranchId;
     const activeBranch = data.branches.find((branch) => String(branch.id) === String(selectedBranchId));
     const activeProducts = data.products.filter((product) => product.isActive);
     const editingTank = data.tanks.find((tank) => tank.id === editingTankId);
     const deletingProduct = data.products.find((product) => product.id === deletingProductId);
+    const deletingPump = data.pumps.find((pump) => pump.id === deletingPumpId);
+    const deletingTank = data.tanks.find((tank) => tank.id === deletingTankId);
 
     return (
         <>
@@ -556,10 +561,13 @@ function SetupPage({ data, activeBranchId, status, error }) {
                                         <SetupIconButton kind="save" label={`Save pump ${pump.label || pump.code}`} type="submit" />
                                     </ServerForm>
                                 </details>
-                                <ServerForm action={`/setup/pumps/${pump.id}/status`} className="mt-2" method="PATCH">
-                                    <input name="is_active" type="hidden" value={pump.isActive ? '0' : '1'} />
-                                    <SetupIconButton kind={pump.isActive ? 'archive' : 'activate'} label={pump.isActive ? `Archive pump ${pump.label || pump.code}` : `Reactivate pump ${pump.label || pump.code}`} type="submit" />
-                                </ServerForm>
+                                <div className="mt-2 flex items-center gap-2">
+                                    <ServerForm action={`/setup/pumps/${pump.id}/status`} method="PATCH">
+                                        <input name="is_active" type="hidden" value={pump.isActive ? '0' : '1'} />
+                                        <SetupIconButton kind={pump.isActive ? 'archive' : 'activate'} label={pump.isActive ? `Archive pump ${pump.label || pump.code}` : `Reactivate pump ${pump.label || pump.code}`} type="submit" />
+                                    </ServerForm>
+                                    <SetupIconButton kind="delete" label={`Delete pump ${pump.label || pump.code}`} onClick={() => setDeletingPumpId(pump.id)} />
+                                </div>
                                 <div className="mt-4 grid gap-2">
                                     {pump.nozzles.map((nozzle) => (
                                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2" key={nozzle.id}>
@@ -631,6 +639,7 @@ function SetupPage({ data, activeBranchId, status, error }) {
                                         <input name="is_active" type="hidden" value={tank.isActive ? '0' : '1'} />
                                         <SetupIconButton kind={tank.isActive ? 'archive' : 'activate'} label={tank.isActive ? `Archive tank ${tank.code}` : `Reactivate tank ${tank.code}`} type="submit" />
                                     </ServerForm>
+                                    <SetupIconButton kind="delete" label={`Delete tank ${tank.code}`} onClick={() => setDeletingTankId(tank.id)} />
                                 </div>
                             </td>
                         </tr>
@@ -646,6 +655,28 @@ function SetupPage({ data, activeBranchId, status, error }) {
                     <Field label="Reason for stock correction"><Input name="reason" placeholder="Required only when measured stock changes" /></Field>
                     <div className="flex items-end sm:col-span-2"><Button type="submit">Save tank</Button></div>
                 </ServerForm>
+            </SetupEditModal>}
+            {deletingPump && <SetupEditModal onClose={() => setDeletingPumpId(null)} title={`Delete ${deletingPump.label || deletingPump.code}?`}>
+                <div className="grid gap-5">
+                    <p className="text-sm leading-6 text-slate-600">This permanently removes the pump and its connected nozzles, if none of them have recorded sales. Pumps with sales history cannot be deleted; archive them to preserve the audit trail.</p>
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <button className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setDeletingPumpId(null)} type="button">Cancel</button>
+                        <ServerForm action={`/setup/pumps/${deletingPump.id}`} method="DELETE">
+                            <SetupActionButton kind="delete" label="Delete pump" type="submit" />
+                        </ServerForm>
+                    </div>
+                </div>
+            </SetupEditModal>}
+            {deletingTank && <SetupEditModal onClose={() => setDeletingTankId(null)} title={`Delete tank ${deletingTank.code}?`}>
+                <div className="grid gap-5">
+                    <p className="text-sm leading-6 text-slate-600">This permanently removes the tank and any connected nozzles only when it has no operational history. A zero opening-stock entry is removed with the tank; tanks with other history must be archived so their records remain auditable.</p>
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <button className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setDeletingTankId(null)} type="button">Cancel</button>
+                        <ServerForm action={`/setup/tanks/${deletingTank.id}`} method="DELETE">
+                            <SetupActionButton kind="delete" label="Delete tank" type="submit" />
+                        </ServerForm>
+                    </div>
+                </div>
             </SetupEditModal>}
             <div className="mt-5">
                 <Panel title="Fuel products" subtitle="Archive products to keep their history. Only products with no linked records can be deleted.">
@@ -923,7 +954,7 @@ function App({ root }) {
         let cancelled = false;
         const workspaceUrl = new URL(root.dataset.workspaceUrl, window.location.origin);
         const pageUrl = new URL(window.location.href);
-        ['sales_page', 'my_sales'].forEach((parameter) => {
+        ['sales_page', 'deliveries_page', 'adjustments_page', 'my_sales'].forEach((parameter) => {
             if (pageUrl.searchParams.has(parameter)) {
                 workspaceUrl.searchParams.set(parameter, pageUrl.searchParams.get(parameter));
             }

@@ -446,6 +446,47 @@ class FuelOperationsTest extends TestCase
         $this->assertSame(1, InventoryMovement::where('source_type', FuelDelivery::class)->where('source_id', $delivery->id)->count());
     }
 
+    public function test_manager_can_reverse_an_approved_delivery_and_see_the_reason_in_records(): void
+    {
+        [$branch] = $this->branches();
+        $manager = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        [$tank] = $this->stationEquipment($branch);
+        $tank->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'movement_type' => 'opening_balance',
+            'signed_quantity_liters' => 100,
+            'recorded_by' => $manager->id,
+            'occurred_at' => now()->subHour(),
+        ]);
+
+        $this->actingAs($manager)->post(route('deliveries.store'), [
+            'fuel_tank_id' => $tank->id,
+            'delivered_liters' => 25,
+            'cost_per_liter' => 50,
+            'received_at' => now()->format('Y-m-d H:i:s'),
+        ])->assertRedirect();
+        $delivery = FuelDelivery::firstOrFail();
+
+        $this->post(route('deliveries.void', $delivery), [
+            'void_reason' => 'Cannot reverse before approval.',
+        ])->assertSessionHasErrors('void_reason');
+        $this->assertSame('pending', $delivery->fresh()->status);
+
+        $this->post(route('deliveries.approve', $delivery))->assertRedirect();
+        $reason = 'Duplicate delivery entry; checked against the supplier receipt.';
+        $this->post(route('deliveries.void', $delivery), [
+            'void_reason' => $reason,
+        ])->assertRedirect();
+
+        $this->assertSame('voided', $delivery->fresh()->status);
+        $this->assertSame($reason, $delivery->fresh()->review_notes);
+        $this->getJson(route('api.workspace', ['per_page' => 10]))
+            ->assertOk()
+            ->assertJsonPath('deliveries.0.status', 'voided')
+            ->assertJsonPath('deliveries.0.review_notes', $reason);
+    }
+
     public function test_stock_adjustment_is_branch_scoped_and_owner_approval_is_audited(): void
     {
         [$manaoag, $sanFabian] = $this->branches();
@@ -803,6 +844,61 @@ class FuelOperationsTest extends TestCase
             ->assertJsonPath('sales.1.receipt', 'SALE-001');
     }
 
+    public function test_workspace_paginates_sales_deliveries_and_adjustment_history_across_all_records(): void
+    {
+        [$branch] = $this->branches();
+        $manager = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        [$tank, $nozzle, $product] = $this->stationEquipment($branch);
+
+        for ($index = 1; $index <= 3; $index++) {
+            $date = now()->subDays($index);
+            FuelSale::create([
+                'branch_id' => $branch->id,
+                'fuel_nozzle_id' => $nozzle->id,
+                'fuel_product_id' => $product->id,
+                'receipt_number' => "PAGE-SALE-{$index}",
+                'liters' => 1,
+                'price_per_liter' => 60,
+                'total_amount' => 60,
+                'sold_at' => $date,
+                'recorded_by' => $manager->id,
+            ]);
+            FuelDelivery::create([
+                'branch_id' => $branch->id,
+                'fuel_tank_id' => $tank->id,
+                'delivered_liters' => 10,
+                'cost_per_liter' => 50,
+                'total_cost' => 500,
+                'received_at' => $date,
+                'recorded_by' => $manager->id,
+            ]);
+            $adjustment = StockAdjustment::create([
+                'branch_id' => $branch->id,
+                'fuel_tank_id' => $tank->id,
+                'quantity_change_liters' => 1,
+                'reason' => "PAGE-ADJUSTMENT-{$index}",
+                'requested_by' => $manager->id,
+            ]);
+            $adjustment->forceFill(['created_at' => $date, 'updated_at' => $date])->saveQuietly();
+        }
+
+        $this->actingAs($manager)->getJson(route('api.workspace', [
+            'per_page' => 1,
+            'sales_page' => 2,
+            'deliveries_page' => 2,
+            'adjustments_page' => 2,
+        ]))->assertOk()
+            ->assertJsonPath('sales.0.receipt', 'PAGE-SALE-2')
+            ->assertJsonPath('deliveries.0.supplier', null)
+            ->assertJsonPath('adjustments.0.reason', 'PAGE-ADJUSTMENT-2')
+            ->assertJsonPath('pagination.sales.total', 3)
+            ->assertJsonPath('pagination.sales.current_page', 2)
+            ->assertJsonPath('pagination.deliveries.total', 3)
+            ->assertJsonPath('pagination.deliveries.current_page', 2)
+            ->assertJsonPath('pagination.adjustments.total', 3)
+            ->assertJsonPath('pagination.adjustments.current_page', 2);
+    }
+
     public function test_manager_can_register_a_tank_with_a_traceable_opening_balance(): void
     {
         [$branch] = $this->branches();
@@ -824,6 +920,69 @@ class FuelOperationsTest extends TestCase
             'movement_type' => 'opening_balance',
             'signed_quantity_liters' => '4200.500',
         ]);
+    }
+
+    public function test_owner_can_delete_unused_pumps_and_tanks_without_removing_audit_history(): void
+    {
+        [$branch] = $this->branches();
+        $manager = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        $product = FuelProduct::create(['name' => 'Regular']);
+        $tank = FuelTank::create([
+            'branch_id' => $branch->id,
+            'fuel_product_id' => $product->id,
+            'code' => 'UNUSED-TANK',
+            'capacity_liters' => 10000,
+        ]);
+        $pump = FuelPump::create(['branch_id' => $branch->id, 'code' => 'UNUSED-PUMP']);
+        $nozzle = FuelNozzle::create([
+            'branch_id' => $branch->id,
+            'fuel_pump_id' => $pump->id,
+            'fuel_tank_id' => $tank->id,
+            'code' => 'UNUSED-NOZZLE',
+        ]);
+        $tank->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'movement_type' => 'opening_balance',
+            'signed_quantity_liters' => 0,
+            'recorded_by' => $manager->id,
+            'occurred_at' => now(),
+        ]);
+
+        $this->actingAs($manager)->delete(route('setup.pumps.destroy', $pump))->assertRedirect();
+        $this->assertDatabaseMissing('fuel_pumps', ['id' => $pump->id]);
+        $this->assertDatabaseMissing('fuel_nozzles', ['id' => $nozzle->id]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'fuel-pump.deleted',
+            'subject_id' => $pump->id,
+        ]);
+
+        $this->delete(route('setup.tanks.destroy', $tank))->assertRedirect();
+        $this->assertDatabaseMissing('fuel_tanks', ['id' => $tank->id]);
+        $this->assertDatabaseMissing('inventory_movements', ['fuel_tank_id' => $tank->id]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'fuel-tank.deleted',
+            'subject_id' => $tank->id,
+        ]);
+
+        $tankWithHistory = FuelTank::create([
+            'branch_id' => $branch->id,
+            'fuel_product_id' => $product->id,
+            'code' => 'HISTORICAL-TANK',
+            'capacity_liters' => 10000,
+        ]);
+        $tankWithHistory->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tankWithHistory->id,
+            'movement_type' => 'opening_balance',
+            'signed_quantity_liters' => 100,
+            'recorded_by' => $manager->id,
+            'occurred_at' => now(),
+        ]);
+
+        $this->delete(route('setup.tanks.destroy', $tankWithHistory))
+            ->assertSessionHasErrors('tank');
+        $this->assertDatabaseHas('fuel_tanks', ['id' => $tankWithHistory->id]);
     }
 
     public function test_manager_can_update_tank_capacity_and_reconcile_stock_without_rewriting_opening_balance(): void

@@ -176,16 +176,6 @@ export function FuelCredit({ root }) {
         );
     }
 
-    async function importCustomers(event) {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const body = new FormData(form);
-        if (await runAction(
-            () => requestJson(root.dataset.creditCustomersImportUrl, { method: 'POST', body }),
-            'Customer records imported.',
-        )) form.reset();
-    }
-
     return (
         <>
             <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Customer accounts</p><h1 className="text-3xl font-extrabold text-slate-900">Fuel credit</h1><p className="mt-1 text-sm text-slate-500">Customers can be edited or archived. Issued agreements and payments retain their financial audit history.</p></div>
@@ -226,20 +216,14 @@ export function FuelCredit({ root }) {
                         </div>}
                         <div className="grid gap-3 sm:grid-cols-2"><Field label="Liters"><Input min="0.001" name="liters" required step="0.001" type="number" /></Field><Field label="Monthly payment"><Input min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></Field></div>
                         <div className="grid gap-3 sm:grid-cols-2"><Field label="First due date"><Input min={new Date().toISOString().slice(0, 10)} name="first_due_date" required type="date" /></Field><Field label="Agreement reference"><Input name="agreement_reference" /></Field></div>
-                        <Field label="Agreement document (optional)"><Input accept=".pdf,.jpg,.jpeg,.png" name="agreement" type="file" /></Field>
                         <Button disabled={busy} type="submit">Create agreement</Button>
                     </form>
                 </Panel>
             </div>
             <Panel title="Customers" subtitle={`${customers.length} records`}>
-                <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-end sm:justify-between">
-                    <a className="inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50" href={root.dataset.creditCustomersExportUrl}>Export customer CSV</a>
-                    <form className="grid gap-2 sm:grid-cols-[minmax(220px,1fr)_auto]" onSubmit={importCustomers}>
-                        <Field label="Import customers (CSV)">
-                            <Input accept=".csv,text/csv" name="file" required type="file" />
-                        </Field>
-                        <Button disabled={busy} type="submit">Import customers</Button>
-                    </form>
+                <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs text-slate-500">Formatted customer spreadsheet with the same fields as the sales report export.</p>
+                    <a className="primary-gradient inline-flex min-h-10 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold !text-white transition hover:opacity-90 sm:ml-auto" href={root.dataset.creditCustomersXlsxExportUrl}>Export Excel</a>
                 </div>
                 <div className="grid gap-3 p-5">
                     {customers.map((customer) => <details className="rounded-xl border border-slate-200 p-4" key={customer.id}>

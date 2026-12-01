@@ -27,6 +27,12 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Validator;
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Common\Entity\Style\CellAlignment;
+use OpenSpout\Common\Entity\Style\CellVerticalAlignment;
+use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Writer;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 class FuelCreditController extends Controller
@@ -117,22 +123,96 @@ class FuelCreditController extends Controller
     public function exportCustomers(Request $request)
     {
         $branchId = $this->branchId($request);
-        $customers = FuelCreditCustomer::query()->where('branch_id', $branchId)->orderBy('name')->orderBy('id');
+        $customers = FuelCreditCustomer::query()
+            ->where('branch_id', $branchId)
+            ->withCount('agreements')
+            ->orderBy('name')
+            ->orderBy('id');
 
         return response()->streamDownload(function () use ($customers): void {
             $output = fopen('php://output', 'w');
-            fputcsv($output, ['Name', 'Email', 'Phone']);
+            fputcsv($output, ['Name', 'Email', 'Phone', 'Agreements', 'Status']);
 
             foreach ($customers->lazy(500) as $customer) {
                 fputcsv($output, [
                     $this->safeCsvText($customer->name),
                     $this->safeCsvText($customer->email),
                     $this->safeCsvText($customer->phone),
+                    $customer->agreements_count,
+                    $customer->is_active ? 'Active' : 'Archived',
                 ]);
             }
 
             fclose($output);
         }, 'fuel-credit-customers-branch-'.$branchId.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function exportCustomersXlsx(Request $request): StreamedResponse
+    {
+        $branchId = $this->branchId($request);
+        $customers = FuelCreditCustomer::query()
+            ->where('branch_id', $branchId)
+            ->withCount('agreements')
+            ->orderBy('name')
+            ->orderBy('id');
+
+        return response()->streamDownload(function () use ($customers): void {
+            $temporaryPath = tempnam(sys_get_temp_dir(), 'fivece-credit-customers-');
+            if ($temporaryPath === false) {
+                throw new \RuntimeException('Unable to prepare the customer spreadsheet.');
+            }
+
+            try {
+                $writer = new Writer;
+                $writer->openToFile($temporaryPath);
+                $sheet = $writer->getCurrentSheet();
+                $sheet->setName('Credit customers');
+                foreach ([28, 32, 20, 16, 16] as $index => $width) {
+                    $sheet->setColumnWidth($width, $index + 1);
+                }
+
+                $headerStyle = (new Style)
+                    ->setFontBold()
+                    ->setFontColor('FFFFFF')
+                    ->setBackgroundColor('9B123A')
+                    ->setCellAlignment(CellAlignment::CENTER)
+                    ->setCellVerticalAlignment(CellVerticalAlignment::CENTER)
+                    ->setShouldWrapText();
+                $dataStyle = (new Style)
+                    ->setCellAlignment(CellAlignment::CENTER)
+                    ->setCellVerticalAlignment(CellVerticalAlignment::CENTER)
+                    ->setShouldWrapText();
+
+                $writer->addRow(Row::fromValues([
+                    'Name',
+                    'Email',
+                    'Phone',
+                    'Agreements',
+                    'Status',
+                ], $headerStyle)->setHeight(28));
+
+                foreach ($customers->lazy(500) as $customer) {
+                    $writer->addRow(Row::fromValues([
+                        $customer->name,
+                        $customer->email ?? '',
+                        $customer->phone ?? '',
+                        (int) $customer->agreements_count,
+                        $customer->is_active ? 'Active' : 'Archived',
+                    ], $dataStyle)->setHeight(24));
+                }
+
+                $writer->close();
+                if (readfile($temporaryPath) === false) {
+                    throw new \RuntimeException('Unable to stream the customer spreadsheet.');
+                }
+            } finally {
+                if (is_file($temporaryPath)) {
+                    unlink($temporaryPath);
+                }
+            }
+        }, 'fuel-credit-customers-branch-'.$branchId.'.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
     }
 
     public function importCustomers(Request $request): JsonResponse

@@ -15,11 +15,6 @@ const fuelOrder = (name) => {
     return 3;
 };
 const compareFuelNames = (left, right) => fuelOrder(left) - fuelOrder(right) || left.localeCompare(right);
-const dashboardRecentItemsPerPage = 5;
-const salesRecentItemsPerPage = 7;
-const adjustmentHistoryItemsPerPage = 5;
-const isLocalDashboard = () => typeof window !== 'undefined'
-    && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 const localDateTime = (offsetMinutes = 0) => {
     const now = new Date();
     return new Date(now.getTime() + offsetMinutes * 60000 - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -243,24 +238,8 @@ function SalesTable({ sales, emptyMessage = 'No sales recorded in this database 
 }
 
 function Dashboard({ data, userName }) {
-    const [recentPage, setRecentPage] = useState(1);
-    const [recentPageInput, setRecentPageInput] = useState('1');
     const summary = data.summary;
-    const localPaginationEnabled = isLocalDashboard();
-    const pageCount = Math.max(1, Math.ceil(data.sales.length / dashboardRecentItemsPerPage));
-    const activePage = Math.min(recentPage, pageCount);
-    const firstVisibleSale = data.sales.length ? (activePage - 1) * dashboardRecentItemsPerPage + 1 : 0;
-    const lastVisibleSale = Math.min(activePage * dashboardRecentItemsPerPage, data.sales.length);
-    const recentSales = localPaginationEnabled
-        ? data.sales.slice((activePage - 1) * dashboardRecentItemsPerPage, activePage * dashboardRecentItemsPerPage)
-        : data.sales.slice(0, 6);
-
-    useEffect(() => {
-        if (recentPage > pageCount) {
-            setRecentPage(pageCount);
-            setRecentPageInput(String(pageCount));
-        }
-    }, [pageCount, recentPage]);
+    const recentSales = data.sales;
 
     const fuelSummary = data.inventory.reduce((products, tank) => {
         const current = products.get(tank.fuel) || {
@@ -282,11 +261,6 @@ function Dashboard({ data, userName }) {
         { icon: 'text-rose-700', soft: 'bg-rose-50', label: 'text-rose-800' },
         { icon: 'text-amber-600', soft: 'bg-amber-50', label: 'text-amber-800' },
     ][index % 3];
-
-    const changeRecentPage = (page) => {
-        setRecentPage(page);
-        setRecentPageInput(String(page));
-    };
 
     return (
         <div className="grid min-w-0 gap-5">
@@ -355,57 +329,7 @@ function Dashboard({ data, userName }) {
                         ))}
                         {!data.sales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="5">No sales recorded in this branch yet.</td></tr>}
                     </Table>
-                    {localPaginationEnabled && data.sales.length > 0 && (
-                        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
-                            <span>Showing {firstVisibleSale}–{lastVisibleSale} of {data.sales.length}</span>
-                            <nav aria-label="Recent transactions pagination" className="flex items-center gap-2 font-semibold">
-                                <span>Page</span>
-                                <button
-                                    aria-label="Previous page"
-                                    className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    disabled={activePage <= 1}
-                                    onClick={() => changeRecentPage(activePage - 1)}
-                                    type="button"
-                                >
-                                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
-                                </button>
-                                <input
-                                    aria-label="Recent transactions page number"
-                                    className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-center text-sm text-slate-800 outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-100"
-                                    inputMode="numeric"
-                                    maxLength={String(pageCount).length}
-                                    onBlur={() => setRecentPageInput(String(recentPage))}
-                                    onChange={(event) => {
-                                        const { value } = event.currentTarget;
-                                        if (!/^\d*$/.test(value)) return;
-                                        if (!value) {
-                                            setRecentPageInput('');
-                                            setRecentPage(1);
-                                            return;
-                                        }
-                                        const requestedPage = Number(value);
-                                        if (!Number.isSafeInteger(requestedPage)) return;
-                                        const page = Math.min(pageCount, Math.max(1, requestedPage));
-                                        setRecentPage(page);
-                                        setRecentPageInput(String(page));
-                                    }}
-                                    pattern="[0-9]*"
-                                    type="text"
-                                    value={recentPageInput}
-                                />
-                                <button
-                                    aria-label="Next page"
-                                    className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    disabled={activePage >= pageCount}
-                                    onClick={() => changeRecentPage(activePage + 1)}
-                                    type="button"
-                                >
-                                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg>
-                                </button>
-                                <span>of {pageCount}</span>
-                            </nav>
-                        </div>
-                    )}
+                    <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage summary={`Showing ${data.pagination.sales.total ? (data.pagination.sales.current_page - 1) * data.pagination.sales.per_page + 1 : 0}–${Math.min(data.pagination.sales.current_page * data.pagination.sales.per_page, data.pagination.sales.total)} of ${data.pagination.sales.total}`} />
                 </Panel>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -540,37 +464,13 @@ function Transactions({ data, isOwner }) {
             <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Activity ledger</p><h1 className="text-3xl font-extrabold text-slate-900">Transactions</h1><p className="mt-1 text-sm text-slate-500">Imported transactions are marked read-only and cannot be changed or voided.</p></div>
             <Panel allowOverflow pinFooter title="Sales activity" subtitle={`${resultCount} · ${data.pagination.sales.total} total`} action={<div className="flex flex-wrap items-center gap-3"><Input aria-label="Search sales on this page" onChange={(event) => setQuery(event.target.value)} placeholder="Search this page…" value={query} />{!isOwner && <a className="whitespace-nowrap text-xs font-bold text-rose-700 hover:text-rose-900" href={salesFilterUrl()}>{mySalesOnly ? 'Show all branch sales' : 'My sales'}</a>}</div>}>
                 <SalesTable sales={filtered} emptyMessage={hasSearchQuery ? 'No sales match your search on this page.' : undefined} />
-                <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage={isLocalDashboard()} summary={paginationSummary} />
+                <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage summary={paginationSummary} />
             </Panel>
         </>
     );
 }
 
 function Sales({ data, root }) {
-    const [recentSalesPage, setRecentSalesPage] = useState(1);
-    const [recentSalesPageInput, setRecentSalesPageInput] = useState('1');
-    const localPaginationEnabled = isLocalDashboard();
-    const allRecentSales = data.sales.slice(0, 15);
-    const recentSalesPageCount = Math.max(1, Math.ceil(allRecentSales.length / salesRecentItemsPerPage));
-    const activeRecentSalesPage = Math.min(recentSalesPage, recentSalesPageCount);
-    const firstVisibleSale = allRecentSales.length ? (activeRecentSalesPage - 1) * salesRecentItemsPerPage + 1 : 0;
-    const lastVisibleSale = Math.min(activeRecentSalesPage * salesRecentItemsPerPage, allRecentSales.length);
-    const recentSales = localPaginationEnabled
-        ? allRecentSales.slice((activeRecentSalesPage - 1) * salesRecentItemsPerPage, activeRecentSalesPage * salesRecentItemsPerPage)
-        : allRecentSales;
-
-    useEffect(() => {
-        if (recentSalesPage > recentSalesPageCount) {
-            setRecentSalesPage(recentSalesPageCount);
-            setRecentSalesPageInput(String(recentSalesPageCount));
-        }
-    }, [recentSalesPage, recentSalesPageCount]);
-
-    const changeRecentSalesPage = (page) => {
-        setRecentSalesPage(page);
-        setRecentSalesPageInput(String(page));
-    };
-
     const activeNozzles = data.pumps.flatMap((pump) => pump.nozzles
         .filter((nozzle) => pump.is_active && nozzle.is_active)
         .map((nozzle) => ({ ...nozzle, branch_id: pump.branch_id, branch: pump.branch, pump: pump.label || pump.code })));
@@ -593,61 +493,8 @@ function Sales({ data, root }) {
                     </Form>
                 </Panel>
                 <Panel allowOverflow pinFooter title="Recent sales" subtitle="Database records · imported sales are immutable">
-                    <SalesTable sales={recentSales} />
-                    {localPaginationEnabled && allRecentSales.length > 0 && (
-                        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
-                            <span>Showing {firstVisibleSale}–{lastVisibleSale} of {allRecentSales.length}</span>
-                            <nav aria-label="Recent sales pagination" className="flex items-center gap-2 font-semibold">
-                                <span>Page</span>
-                                <button
-                                    aria-label="Previous recent sales page"
-                                    className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    disabled={activeRecentSalesPage <= 1}
-                                    onClick={() => changeRecentSalesPage(activeRecentSalesPage - 1)}
-                                    title="Previous page"
-                                    type="button"
-                                >
-                                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
-                                </button>
-                                <input
-                                    aria-label="Recent sales page number"
-                                    className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-center text-sm text-slate-800 outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-100"
-                                    inputMode="numeric"
-                                    maxLength={String(recentSalesPageCount).length}
-                                    onBlur={() => setRecentSalesPageInput(String(recentSalesPage))}
-                                    onChange={(event) => {
-                                        const { value } = event.currentTarget;
-                                        if (!/^\d*$/.test(value)) return;
-                                        if (!value) {
-                                            setRecentSalesPageInput('');
-                                            setRecentSalesPage(1);
-                                            return;
-                                        }
-                                        const requestedPage = Number(value);
-                                        if (!Number.isSafeInteger(requestedPage)) return;
-                                        const page = Math.min(recentSalesPageCount, Math.max(1, requestedPage));
-                                        setRecentSalesPage(page);
-                                        setRecentSalesPageInput(String(page));
-                                    }}
-                                    pattern="[0-9]*"
-                                    type="text"
-                                    value={recentSalesPageInput}
-                                />
-                                <button
-                                    aria-label="Next recent sales page"
-                                    className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    disabled={activeRecentSalesPage >= recentSalesPageCount}
-                                    onClick={() => changeRecentSalesPage(activeRecentSalesPage + 1)}
-                                    title="Next page"
-                                    type="button"
-                                >
-                                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg>
-                                </button>
-                                <span>of {recentSalesPageCount}</span>
-                            </nav>
-                        </div>
-                    )}
-                    <PageNavigation pagination={data.pagination.sales} parameter="sales_page" />
+                    <SalesTable sales={data.sales} />
+                    <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage />
                 </Panel>
             </div>
         </>
@@ -656,7 +503,9 @@ function Sales({ data, root }) {
 
 function Deliveries({ data, root }) {
     const [editingDeliveryId, setEditingDeliveryId] = useState(null);
+    const [reversingDeliveryId, setReversingDeliveryId] = useState(null);
     const editingDelivery = data.deliveries.find((delivery) => delivery.id === editingDeliveryId);
+    const reversingDelivery = data.deliveries.find((delivery) => delivery.id === reversingDeliveryId);
     const availableTanks = data.inventory.filter((tank) => tank.is_active && (!root.dataset.activeBranchId || String(tank.branch_id) === root.dataset.activeBranchId));
     return (
         <>
@@ -669,12 +518,11 @@ function Deliveries({ data, root }) {
                         <div className="grid gap-3 sm:grid-cols-2"><Field label="Delivered liters"><Input min="0.001" name="delivered_liters" required step="0.001" type="number" /></Field><Field label="Cost per liter"><Input min="0" name="cost_per_liter" required step="0.01" type="number" /></Field></div>
                         <div className="grid gap-3 sm:grid-cols-2"><Field label="Supplier"><Input maxLength="255" name="supplier_name" /></Field><Field label="Reference"><Input maxLength="100" name="delivery_reference" /></Field></div>
                         <Field label="Received at"><Input defaultValue={localDateTime()} max={localDateTime()} name="received_at" required type="datetime-local" /></Field>
-                        <Field label="Invoice (optional)"><Input accept=".pdf,.jpg,.jpeg,.png" name="invoice" type="file" /></Field>
                         <ActionButton className="min-h-11 text-sm" type="submit">Submit delivery</ActionButton>
                     </Form>
                 </Panel>
                 <Panel pinFooter title="Delivery records" subtitle={`${data.deliveries.length} latest records`}>
-                    <Table headers={['Branch · Tank', 'Supplier / reference', 'Received', 'Liters', 'Cost', 'Status', 'Actions']}>
+                    <Table headers={['Branch · Tank', 'Supplier / reference', 'Received', 'Liters', 'Cost', 'Status / review reason', 'Actions']}>
                         {data.deliveries.map((delivery) => (
                             <React.Fragment key={delivery.id}>
                                 <tr>
@@ -683,7 +531,10 @@ function Deliveries({ data, root }) {
                                     <td className="whitespace-nowrap px-4 py-3 align-middle">{dateTime(delivery.received_at)}</td>
                                     <td className="px-4 py-3 align-middle">{liters(delivery.liters)}</td>
                                     <td className="px-4 py-3 align-middle">{money(delivery.total_cost)}</td>
-                                    <td className="px-4 py-3 align-middle"><Status>{delivery.status}</Status></td>
+                                    <td className="px-4 py-3 align-middle">
+                                        <Status>{delivery.status}</Status>
+                                        {delivery.review_notes && <p className="mt-2 max-w-56 whitespace-normal text-xs leading-5 text-slate-500">{delivery.review_notes}</p>}
+                                    </td>
                                     <td className="px-4 py-3 align-middle">
                                         <div className="flex items-center gap-2">
                                             {delivery.status === 'pending' && delivery.can_edit && <button aria-label="Edit delivery" className="grid size-9 place-items-center rounded-lg border border-violet-200 text-violet-600 transition hover:bg-violet-50" onClick={() => setEditingDeliveryId(delivery.id)} title="Edit" type="button">
@@ -691,7 +542,10 @@ function Deliveries({ data, root }) {
                                             </button>}
                                             {delivery.status === 'pending' && <Form action={`/deliveries/${delivery.id}/approve`}><button aria-label="Approve delivery" className="grid size-9 place-items-center rounded-lg border border-emerald-200 text-emerald-700 transition hover:bg-emerald-50" title="Approve" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></svg></button></Form>}
                                             {delivery.status === 'pending' && <Form action={`/deliveries/${delivery.id}/reject`}><input name="review_notes" type="hidden" value="Archived by the reviewer from delivery records." /><button aria-label="Archive delivery" className="grid size-9 place-items-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50" title="Archive" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></svg></button></Form>}
-                                            {delivery.can_reverse && <Form action={`/deliveries/${delivery.id}/void`} className="flex flex-wrap items-center gap-2"><Input className="w-40" name="void_reason" placeholder="Reversal reason" required /><ActionButton type="submit">Reverse</ActionButton></Form>}
+                                            {delivery.can_reverse && <button aria-label={`Reverse delivery for ${delivery.tank}`} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-amber-200 px-3 text-xs font-bold text-amber-800 transition hover:bg-amber-50" onClick={() => setReversingDeliveryId(delivery.id)} title="Reverse delivery" type="button">
+                                                <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
+                                                <span>Reverse</span>
+                                            </button>}
                                         </div>
                                     </td>
                                 </tr>
@@ -699,7 +553,7 @@ function Deliveries({ data, root }) {
                         ))}
                         {!data.deliveries.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="7">No deliveries recorded.</td></tr>}
                     </Table>
-                    <PageNavigation pagination={data.pagination.deliveries} parameter="deliveries_page" />
+                    <PageNavigation editablePage pagination={data.pagination.deliveries} parameter="deliveries_page" showSinglePage />
                 </Panel>
             </div>
             {editingDelivery && editingDelivery.can_edit && <EditModal onClose={() => setEditingDeliveryId(null)} title={`Edit delivery · ${editingDelivery.tank}`}>
@@ -713,41 +567,26 @@ function Deliveries({ data, root }) {
                     <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-3"><ActionButton type="submit">Save pending delivery</ActionButton></div>
                 </Form>
             </EditModal>}
+            {reversingDelivery && reversingDelivery.can_reverse && <EditModal onClose={() => setReversingDeliveryId(null)} title={`Reverse delivery · ${reversingDelivery.tank}`}>
+                <div className="grid gap-4">
+                    <p className="text-sm leading-6 text-slate-600">This reverses the approved stock-in entry. Provide a reason so the change remains clear in the audit history.</p>
+                    <Form action={`/deliveries/${reversingDelivery.id}/void`} className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                        <Field label="Reversal reason"><Input autoComplete="off" maxLength="2000" name="void_reason" placeholder="Explain why this delivery is being reversed" required /></Field>
+                        <div className="flex items-center gap-2">
+                            <button className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setReversingDeliveryId(null)} type="button">Cancel</button>
+                            <ActionButton type="submit">Confirm reversal</ActionButton>
+                        </div>
+                    </Form>
+                </div>
+            </EditModal>}
         </>
     );
 }
 
 function Adjustments({ data, root }) {
     const [adjustmentDialog, setAdjustmentDialog] = useState(null);
-    const [historyPage, setHistoryPage] = useState(1);
-    const [historyPageInput, setHistoryPageInput] = useState('1');
-    const localPaginationEnabled = isLocalDashboard();
-    const historyPageCount = Math.max(1, Math.ceil(data.adjustments.length / adjustmentHistoryItemsPerPage));
-    const activeHistoryPage = Math.min(historyPage, historyPageCount);
-    const firstVisibleAdjustment = data.adjustments.length
-        ? (activeHistoryPage - 1) * adjustmentHistoryItemsPerPage + 1
-        : 0;
-    const lastVisibleAdjustment = Math.min(activeHistoryPage * adjustmentHistoryItemsPerPage, data.adjustments.length);
-    const visibleAdjustments = localPaginationEnabled
-        ? data.adjustments.slice(
-            (activeHistoryPage - 1) * adjustmentHistoryItemsPerPage,
-            activeHistoryPage * adjustmentHistoryItemsPerPage,
-        )
-        : data.adjustments;
     const activeAdjustment = data.adjustments.find((adjustment) => adjustment.id === adjustmentDialog?.id);
     const tanks = data.inventory.filter((tank) => tank.is_active && (!root.dataset.activeBranchId || String(tank.branch_id) === root.dataset.activeBranchId));
-
-    useEffect(() => {
-        if (historyPage > historyPageCount) {
-            setHistoryPage(historyPageCount);
-            setHistoryPageInput(String(historyPageCount));
-        }
-    }, [historyPage, historyPageCount]);
-
-    const changeHistoryPage = (page) => {
-        setHistoryPage(page);
-        setHistoryPageInput(String(page));
-    };
 
     return (
         <>
@@ -764,7 +603,7 @@ function Adjustments({ data, root }) {
                 </Panel>
                 <Panel allowOverflow pinFooter title="Adjustment history" subtitle={`${data.adjustments.length} latest records`}>
                     <Table headers={['Branch · Tank', 'Change', 'Reason', 'Requested by', 'Status', 'Actions']}>
-                        {visibleAdjustments.map((adjustment) => <tr key={adjustment.id}>
+                        {data.adjustments.map((adjustment) => <tr key={adjustment.id}>
                             <td className="px-4 py-3">{adjustment.branch} · {adjustment.tank} ({adjustment.fuel})</td>
                             <td className="px-4 py-3">{liters(adjustment.quantity_change_liters)}</td>
                             <td className="px-4 py-3">{adjustment.reason}</td>
@@ -783,60 +622,7 @@ function Adjustments({ data, root }) {
                         </tr>)}
                         {!data.adjustments.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="6">No adjustments recorded.</td></tr>}
                     </Table>
-                    {localPaginationEnabled && data.adjustments.length > 0 && (
-                        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-xs text-slate-500">
-                            <span>Showing {firstVisibleAdjustment}–{lastVisibleAdjustment} of {data.adjustments.length}</span>
-                            <nav aria-label="Adjustment history pagination" className="flex items-center gap-2 font-semibold">
-                                <span>Page</span>
-                                <button
-                                    aria-label="Previous adjustment history page"
-                                    className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    disabled={activeHistoryPage <= 1}
-                                    onClick={() => changeHistoryPage(activeHistoryPage - 1)}
-                                    title="Previous page"
-                                    type="button"
-                                >
-                                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg>
-                                </button>
-                                <input
-                                    aria-label="Adjustment history page number"
-                                    className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-center text-sm text-slate-800 outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-100"
-                                    inputMode="numeric"
-                                    maxLength={String(historyPageCount).length}
-                                    onBlur={() => setHistoryPageInput(String(historyPage))}
-                                    onChange={(event) => {
-                                        const { value } = event.currentTarget;
-                                        if (!/^\d*$/.test(value)) return;
-                                        if (!value) {
-                                            setHistoryPageInput('');
-                                            setHistoryPage(1);
-                                            return;
-                                        }
-                                        const requestedPage = Number(value);
-                                        if (!Number.isSafeInteger(requestedPage)) return;
-                                        const page = Math.min(historyPageCount, Math.max(1, requestedPage));
-                                        setHistoryPage(page);
-                                        setHistoryPageInput(String(page));
-                                    }}
-                                    pattern="[0-9]*"
-                                    type="text"
-                                    value={historyPageInput}
-                                />
-                                <button
-                                    aria-label="Next adjustment history page"
-                                    className="grid size-8 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    disabled={activeHistoryPage >= historyPageCount}
-                                    onClick={() => changeHistoryPage(activeHistoryPage + 1)}
-                                    title="Next page"
-                                    type="button"
-                                >
-                                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg>
-                                </button>
-                                <span>of {historyPageCount}</span>
-                            </nav>
-                        </div>
-                    )}
-                    {!localPaginationEnabled && <PageNavigation pagination={data.pagination.adjustments} parameter="adjustments_page" />}
+                    <PageNavigation editablePage pagination={data.pagination.adjustments} parameter="adjustments_page" showSinglePage />
                 </Panel>
             </div>
             {activeAdjustment && adjustmentDialog?.action === 'edit' && activeAdjustment.can_edit && <EditModal onClose={() => setAdjustmentDialog(null)} title={`Edit adjustment · ${activeAdjustment.tank}`}>

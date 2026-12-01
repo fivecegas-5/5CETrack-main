@@ -409,7 +409,11 @@ class FuelOperationController extends Controller
 
         DB::transaction(function () use ($request, $delivery, $data): void {
             $lockedDelivery = FuelDelivery::query()->whereKey($delivery->id)->lockForUpdate()->firstOrFail();
-            abort_unless($lockedDelivery->status === 'approved', 409, 'Only approved deliveries can be reversed.');
+            if ($lockedDelivery->status !== 'approved') {
+                throw ValidationException::withMessages([
+                    'void_reason' => "This delivery is currently {$lockedDelivery->status} and cannot be reversed. Refresh the records and reverse it only while approved.",
+                ]);
+            }
             $movement = $lockedDelivery->inventoryMovements()->where('movement_type', 'delivery')->oldest('id')->firstOrFail();
             $tank = FuelTank::query()
                 ->where('branch_id', $lockedDelivery->branch_id)
