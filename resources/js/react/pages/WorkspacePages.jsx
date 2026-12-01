@@ -1220,9 +1220,7 @@ function Reports({ data, root }) {
                 </form>
             </EditModal>}
             {monthsError && <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800" role="status">Could not load sales months: {monthsError}</div>}
-            {error && <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">Could not load sales             git add app\Controllers\FuelCreditController.php app\Controllers\FuelOperationController.php app\Controllers\ReportController.php app\Controllers\SetupController.php app\Controllers\WorkspaceController.php resources\js\react\App.jsx resources\js\react\pages\FuelCredit.jsx resources\js\react\pages\WorkspacePages.jsx resources\views\setup\index.blade.php resources\views\operations\inventory-history.blade.php routes\web.php tests\Feature\CreditAndSalesImportTest.php tests\Feature\FuelOperationsTest.php
-            git commit -m "Update fuel sales and credit workflows" -m "lance-pogi" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
-            git push station HEAD:mainstics: {error}</div>}
+            {error && <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">Could not load sales statistics: {error}</div>}
             <div className="report-layout grid min-w-0 items-start gap-4">
                 <Panel title="Sales Summary" subtitle={`${dateLabel(fromDate)} – ${dateLabel(toDate)} · ${metricLabel.toLowerCase()}`}>
                     <div aria-label={`Daily ${metricLabel.toLowerCase()} by fuel type`} className="relative overflow-x-auto px-3 pb-3 pt-5 sm:px-5" ref={chartContainerRef} role="img">
