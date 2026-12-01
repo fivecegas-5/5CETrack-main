@@ -371,6 +371,8 @@ class FuelCreditController extends Controller
             'fuel_credit_customer_id' => ['required', 'integer'],
             'fuel_nozzle_id' => ['required', 'integer'],
             'liters' => ['required', 'numeric', 'gt:0', 'max:100000'],
+            'receipt_number' => ['nullable', 'string', 'max:100'],
+            'sold_at' => ['nullable', 'date', 'before_or_equal:now'],
             'monthly_payment_amount' => ['required', 'numeric', 'gt:0', 'max:1000000000'],
             'first_due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],
             'agreement_reference' => ['nullable', 'string', 'max:100'],
@@ -408,7 +410,26 @@ class FuelCreditController extends Controller
                 $tank = app(InventoryLedger::class)->lockTank($branchId, $nozzle->fuel_tank_id);
                 abort_unless($tank->fuelProduct->is_active, 422, 'This fuel product is inactive.');
 
-                $issuedAt = now();
+                $issuedAt = Carbon::parse($data['sold_at'] ?? now());
+                if (filled($data['receipt_number'] ?? null) && FuelSale::query()
+                    ->where('branch_id', $branchId)
+                    ->where('receipt_number', $data['receipt_number'])
+                    ->exists()) {
+                    throw ValidationException::withMessages([
+                        'receipt_number' => 'This receipt number is already recorded for the branch.',
+                    ]);
+                }
+                $openShift = Shift::query()
+                    ->where('branch_id', $branchId)
+                    ->where('status', 'open')
+                    ->latest('opened_at')
+                    ->lockForUpdate()
+                    ->first();
+                if ($openShift && $issuedAt->lt($openShift->opened_at)) {
+                    throw ValidationException::withMessages([
+                        'sold_at' => 'A credit sale cannot be recorded before the open shift started.',
+                    ]);
+                }
                 $price = FuelPrice::query()
                     ->where('branch_id', $branchId)
                     ->where('fuel_product_id', $tank->fuel_product_id)
@@ -438,12 +459,9 @@ class FuelCreditController extends Controller
                     'branch_id' => $branchId,
                     'fuel_nozzle_id' => $nozzle->id,
                     'fuel_product_id' => $tank->fuel_product_id,
-                    'shift_id' => Shift::query()
-                        ->where('branch_id', $branchId)
-                        ->where('status', 'open')
-                        ->latest('opened_at')
-                        ->value('id'),
+                    'shift_id' => $openShift?->id,
                     'fuel_price_id' => $price->id,
+                    'receipt_number' => $data['receipt_number'] ?? null,
                     'liters' => $liters,
                     'price_per_liter' => $price->price_per_liter,
                     'total_amount' => $amount,

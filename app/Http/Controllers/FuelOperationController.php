@@ -291,7 +291,7 @@ class FuelOperationController extends Controller
             throw $exception;
         }
 
-        return redirect()->route('deliveries.index')->with('success', 'Delivery recorded and is awaiting branch-owner approval.');
+        return back()->with('success', 'Delivery recorded and is awaiting branch-owner approval.');
     }
 
     public function updateDelivery(Request $request, FuelDelivery $delivery): RedirectResponse
@@ -326,7 +326,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'fuel-delivery.updated', $lockedDelivery, $before, $lockedDelivery->getAttributes());
         });
 
-        return redirect()->route('deliveries.index')->with('success', 'Pending delivery updated and audited.');
+        return back()->with('success', 'Pending delivery updated and audited.');
     }
 
     public function approveDelivery(Request $request, FuelDelivery $delivery): RedirectResponse
@@ -361,7 +361,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'fuel-delivery.approved', $lockedDelivery, $before, $lockedDelivery->getAttributes());
         });
 
-        return redirect()->route('deliveries.index')->with('success', 'Delivery approved and added to stock.');
+        return back()->with('success', 'Delivery approved and added to stock.');
     }
 
     public function downloadDeliveryInvoice(Request $request, FuelDelivery $delivery)
@@ -399,7 +399,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'fuel-delivery.rejected', $lockedDelivery, $before, $lockedDelivery->getAttributes());
         });
 
-        return redirect()->route('deliveries.index')->with('success', 'Delivery rejected; inventory was not changed.');
+        return back()->with('success', 'Delivery rejected; inventory was not changed.');
     }
 
     public function voidDelivery(Request $request, FuelDelivery $delivery): RedirectResponse
@@ -441,7 +441,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'fuel-delivery.voided', $lockedDelivery, $before, $lockedDelivery->getAttributes());
         });
 
-        return redirect()->route('deliveries.index')->with('success', 'Delivery reversed. The offsetting inventory movement was recorded.');
+        return back()->with('success', 'Delivery reversed. The offsetting inventory movement was recorded.');
     }
 
     public function adjustments(Request $request): View
@@ -489,7 +489,7 @@ class FuelOperationController extends Controller
             return $adjustment;
         });
 
-        return redirect()->route('adjustments.index')->with('success', 'Adjustment request sent for branch-owner review.');
+        return back()->with('success', 'Adjustment request sent for branch-owner review.');
     }
 
     public function updateAdjustment(Request $request, StockAdjustment $adjustment): RedirectResponse
@@ -517,7 +517,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'stock-adjustment.updated', $lockedAdjustment, $before, $lockedAdjustment->getAttributes());
         });
 
-        return redirect()->route('adjustments.index')->with('success', 'Pending adjustment updated and audited.');
+        return back()->with('success', 'Pending adjustment updated and audited.');
     }
 
     public function approveAdjustment(Request $request, StockAdjustment $adjustment): RedirectResponse
@@ -557,7 +557,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'stock-adjustment.approved', $lockedAdjustment, $before, $lockedAdjustment->getAttributes());
         });
 
-        return redirect()->route('adjustments.index')->with('success', 'Adjustment approved and recorded in the stock ledger.');
+        return back()->with('success', 'Adjustment approved and recorded in the stock ledger.');
     }
 
     public function rejectAdjustment(Request $request, StockAdjustment $adjustment): RedirectResponse
@@ -583,7 +583,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'stock-adjustment.rejected', $lockedAdjustment, $before, $lockedAdjustment->getAttributes());
         });
 
-        return redirect()->route('adjustments.index')->with('success', 'Adjustment rejected; inventory was not changed.');
+        return back()->with('success', 'Adjustment rejected; inventory was not changed.');
     }
 
     public function voidAdjustment(Request $request, StockAdjustment $adjustment): RedirectResponse
@@ -621,7 +621,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'stock-adjustment.voided', $lockedAdjustment, $before, $lockedAdjustment->getAttributes());
         });
 
-        return redirect()->route('adjustments.index')->with('success', 'Adjustment reversed. The offsetting inventory movement was recorded.');
+        return back()->with('success', 'Adjustment reversed. The offsetting inventory movement was recorded.');
     }
 
     public function updateSale(Request $request, FuelSale $sale): RedirectResponse

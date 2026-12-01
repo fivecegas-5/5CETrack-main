@@ -54,11 +54,20 @@ class WorkspaceController extends Controller
 
         $sales = FuelSale::query()
             ->whereIn('branch_id', $branchIds)
+            ->whereDoesntHave('creditAgreement')
+            ->where(fn ($query) => $query->whereNull('payment_method')->orWhere('payment_method', '!=', 'credit'))
             ->when($request->boolean('my_sales'), fn ($query) => $query->where('recorded_by', $user->id))
             ->with(['branch', 'fuelProduct', 'nozzle.pump', 'recorder'])
             ->latest('sold_at')
             ->orderByDesc('id')
             ->paginate($pageSize, ['*'], 'sales_page');
+        $creditSales = FuelSale::query()
+            ->whereIn('branch_id', $branchIds)
+            ->where('payment_method', 'credit')
+            ->with(['branch', 'fuelProduct', 'nozzle.pump', 'nozzle.tank', 'recorder', 'creditAgreement.customer', 'creditAgreement.payments'])
+            ->latest('sold_at')
+            ->orderByDesc('id')
+            ->paginate($pageSize, ['*'], 'credit_sales_page');
         $deliveries = FuelDelivery::query()
             ->whereIn('branch_id', $branchIds)
             ->with(['branch', 'tank.fuelProduct', 'recorder', 'reviewer'])
@@ -196,6 +205,30 @@ class WorkspaceController extends Controller
                 'can_edit' => $user->isOwner() && $sale->sales_import_batch_id === null && $sale->status === 'completed',
                 'can_void' => $user->isOwner() && $sale->sales_import_batch_id === null && $sale->status === 'completed',
             ])->values(),
+            'credit_sales' => $creditSales->getCollection()->map(function (FuelSale $sale): array {
+                $agreement = $sale->creditAgreement;
+                $paid = (float) ($agreement?->payments->where('status', 'posted')->sum('amount') ?? 0);
+
+                return [
+                    'id' => $sale->id,
+                    'receipt' => $sale->receipt_number,
+                    'fuel' => $sale->fuelProduct->name,
+                    'branch' => $sale->branch->name,
+                    'branch_id' => $sale->branch_id,
+                    'pump' => $sale->nozzle->pump->label ?: $sale->nozzle->pump->code,
+                    'nozzle' => $sale->nozzle->code,
+                    'tank' => $sale->nozzle->tank->code,
+                    'sold_at' => $sale->sold_at?->toIso8601String(),
+                    'liters' => (float) $sale->liters,
+                    'price_per_liter' => (float) $sale->price_per_liter,
+                    'amount' => (float) $sale->total_amount,
+                    'status' => $sale->status,
+                    'recorder' => $sale->recorder->name,
+                    'customer' => $agreement?->customer?->name ?? 'Credit customer',
+                    'agreement_reference' => $agreement?->agreement_reference,
+                    'balance' => $agreement ? max(0, (float) $agreement->principal_amount - $paid) : null,
+                ];
+            })->values(),
             'deliveries' => $deliveries->getCollection()->map(fn (FuelDelivery $delivery): array => [
                 'id' => $delivery->id,
                 'branch_id' => $delivery->branch_id,
@@ -232,6 +265,7 @@ class WorkspaceController extends Controller
             ])->values(),
             'pagination' => [
                 'sales' => $this->paginationData($sales),
+                'credit_sales' => $this->paginationData($creditSales),
                 'deliveries' => $this->paginationData($deliveries),
                 'adjustments' => $this->paginationData($adjustments),
             ],
@@ -250,6 +284,7 @@ class WorkspaceController extends Controller
                     'tank_id' => $nozzle->fuel_tank_id,
                     'tank' => $nozzle->tank->code,
                     'fuel' => $nozzle->tank->fuelProduct->name,
+                    'fuel_product_id' => $nozzle->tank->fuel_product_id,
                     'is_active' => $nozzle->is_active,
                 ])->values(),
             ])->values(),

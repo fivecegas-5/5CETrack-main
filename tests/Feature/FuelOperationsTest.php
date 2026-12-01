@@ -419,21 +419,22 @@ class FuelOperationsTest extends TestCase
         $staff = User::factory()->create(['role' => UserRole::Staff, 'branch_id' => $branch->id]);
         [$tank] = $this->stationEquipment($branch);
 
-        $this->actingAs($manager)->post('/deliveries', [
+        $this->actingAs($manager)->from('/inventory')->post('/deliveries', [
             'fuel_tank_id' => $tank->id,
             'supplier_name' => 'Fuel Supplier',
             'delivery_reference' => 'DEL-004',
             'delivered_liters' => '800',
             'cost_per_liter' => '52.40',
             'received_at' => now()->format('Y-m-d H:i:s'),
-        ])->assertRedirect(route('deliveries.index'));
+        ])->assertRedirect('/inventory');
 
         $delivery = FuelDelivery::where('delivery_reference', 'DEL-004')->firstOrFail();
         $this->assertSame('pending', $delivery->status);
         $this->assertSame('0', (string) InventoryMovement::where('source_type', FuelDelivery::class)->sum('signed_quantity_liters'));
 
         $this->actingAs($staff)->post(route('deliveries.approve', $delivery))->assertForbidden();
-        $this->actingAs($manager)->post(route('deliveries.approve', $delivery))->assertRedirect(route('deliveries.index'));
+        $this->actingAs($manager)->from('/inventory?inventory_dialog=deliveries')->post(route('deliveries.approve', $delivery))
+            ->assertRedirect('/inventory?inventory_dialog=deliveries');
 
         $this->assertSame('approved', $delivery->fresh()->status);
         $this->assertDatabaseHas('inventory_movements', [
@@ -504,16 +505,17 @@ class FuelOperationsTest extends TestCase
         ]);
         $this->stationEquipment($sanFabian);
 
-        $this->actingAs($manager)->post('/adjustments', [
+        $this->actingAs($manager)->from('/inventory')->post('/adjustments', [
             'fuel_tank_id' => $tank->id,
             'quantity_change_liters' => '-5.250',
             'reason' => 'Closing tank dip shows a five liter shortage.',
-        ])->assertRedirect(route('adjustments.index'));
+        ])->assertRedirect('/inventory');
 
         $adjustment = StockAdjustment::firstOrFail();
         $this->assertSame('pending', $adjustment->status);
         $this->actingAs($otherManager)->post(route('adjustments.approve', $adjustment))->assertNotFound();
-        $this->actingAs($manager)->post(route('adjustments.approve', $adjustment))->assertRedirect(route('adjustments.index'));
+        $this->actingAs($manager)->from('/inventory?inventory_dialog=adjustments')->post(route('adjustments.approve', $adjustment))
+            ->assertRedirect('/inventory?inventory_dialog=adjustments');
         $this->assertSame('-5.250', $adjustment->fresh()->quantity_change_liters);
         $this->assertDatabaseHas('inventory_movements', [
             'source_type' => StockAdjustment::class,
@@ -528,6 +530,8 @@ class FuelOperationsTest extends TestCase
         $manager = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
 
         $this->actingAs($manager)->get('/setup')->assertOk()->assertSee('data-page="setup"', false);
+        $this->actingAs($manager)->get('/setup/tanks')->assertOk()->assertSee('data-page="setup-tanks"', false);
+        $this->actingAs($manager)->get('/setup/products')->assertOk()->assertSee('data-page="setup-products"', false);
         $this->actingAs($manager)->get('/users')->assertOk()->assertSee('data-page="users"', false);
         $this->actingAs($manager)->get('/sales')->assertOk()->assertSee('data-page="sales"', false);
         $this->actingAs($manager)->get('/deliveries')->assertOk()->assertSee('data-page="deliveries"', false);
@@ -897,6 +901,18 @@ class FuelOperationsTest extends TestCase
             ->assertJsonPath('pagination.deliveries.current_page', 2)
             ->assertJsonPath('pagination.adjustments.total', 3)
             ->assertJsonPath('pagination.adjustments.current_page', 2);
+    }
+
+    public function test_owner_can_open_inventory_history_screen(): void
+    {
+        [$branch] = $this->branches();
+        $owner = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        $staff = User::factory()->create(['role' => UserRole::Staff, 'branch_id' => $branch->id]);
+
+        $this->actingAs($owner)->get(route('inventory.history.index'))
+            ->assertOk()
+            ->assertSee('data-page="inventory-history"', false);
+        $this->actingAs($staff)->get(route('inventory.history.index'))->assertForbidden();
     }
 
     public function test_manager_can_register_a_tank_with_a_traceable_opening_balance(): void
@@ -1833,6 +1849,31 @@ class FuelOperationsTest extends TestCase
             'to' => '2026-10-27',
         ]))->assertUnprocessable()
             ->assertJsonValidationErrors('to');
+    }
+
+    public function test_sales_month_options_include_the_current_month_for_custom_ranges(): void
+    {
+        [$branch] = $this->branches();
+        $manager = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        [, $nozzle, $product] = $this->stationEquipment($branch);
+        $previousMonth = now()->subMonthNoOverflow();
+
+        FuelSale::create([
+        'branch_id' => $branch->id,
+        'fuel_nozzle_id' => $nozzle->id,
+        'fuel_product_id' => $product->id,
+        'receipt_number' => 'CUSTOM-RANGE-OLDER-SALE',
+        'liters' => 1,
+        'price_per_liter' => 60,
+        'total_amount' => 60,
+        'sold_at' => $previousMonth,
+        'recorded_by' => $manager->id,
+        ]);
+
+        $this->actingAs($manager)->getJson(route('api.reports.sales.months', ['branch_id' => $branch->id]))
+        ->assertOk()
+        ->assertJsonPath('data.0.value', now()->format('Y-m'))
+        ->assertJsonPath('data.1.value', $previousMonth->format('Y-m'));
     }
 
     private function branches(): array

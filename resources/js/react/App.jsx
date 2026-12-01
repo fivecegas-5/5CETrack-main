@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { requestJson } from './pages/api.js';
-import { FuelCredit } from './pages/FuelCredit.jsx';
 import WorkspacePage from './pages/WorkspacePages.jsx';
 
 const products = [
@@ -49,29 +48,45 @@ const salesByDay = [
 const pageTitles = {
     dashboard: 'Dashboard',
     inventory: 'Fuel inventory',
+    'inventory-history': 'Inventory history',
     sales: 'Fuel sales',
     transactions: 'Transactions',
     deliveries: 'Stock-in',
     adjustments: 'Stock adjustments',
     prices: 'Fuel prices',
     reports: 'Sales reports',
-    credit: 'Fuel credit',
     setup: 'Station setup',
+    'setup-tanks': 'Fuel tanks',
+    'setup-products': 'Fuel products',
     users: 'Team management',
     settings: 'Settings',
 };
 
 const navigation = [
     { label: 'Dashboard', href: '/', icon: '⌂', page: 'dashboard' },
-    { label: 'Fuel inventory', href: '/inventory', icon: '▤', page: 'inventory' },
-    { label: 'Stock-in', href: '/deliveries', icon: '↓', page: 'deliveries' },
+    {
+        label: 'Fuel inventory',
+        href: '/inventory',
+        icon: '▤',
+        page: 'inventory',
+        children: [
+            { label: 'Inventory history', href: '/inventory/history', page: 'inventory-history' },
+        ],
+    },
     { label: 'Fuel sales', href: '/sales', icon: '↗', page: 'sales' },
     { label: 'Transactions', href: '/transactions', icon: '▦', page: 'transactions' },
     { label: 'Sales reports', href: '/reports', icon: '▥', page: 'reports' },
     { label: 'Fuel prices', href: '/fuel-prices', icon: '₱', page: 'prices' },
-    { label: 'Fuel credit', href: '/credit', icon: '◷', page: 'credit' },
-    { label: 'Stock adjustments', href: '/adjustments', icon: '↔', page: 'adjustments' },
-    { label: 'Station setup', href: '/setup', icon: '⛽', page: 'setup' },
+    {
+        label: 'Station setup',
+        href: '/setup',
+        icon: '⛽',
+        page: 'setup',
+        children: [
+            { label: 'Fuel tanks', href: '/setup/tanks', page: 'setup-tanks' },
+            { label: 'Fuel products', href: '/setup/products', page: 'setup-products' },
+        ],
+    },
     { label: 'Team management', href: '/users', icon: '♙', page: 'users' },
     { label: 'Settings', href: '/settings', icon: '⚙', page: 'settings' },
 ];
@@ -501,14 +516,18 @@ function SetupActionButton({ kind, label, className = '', type = 'button', ...pr
     return <button aria-label={label} className={`inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500 ${colors[kind]} ${className}`} title={label} type={type} {...props}><SetupActionIcon kind={kind} /><span>{label}</span></button>;
 }
 
-function SetupPage({ data, activeBranchId, status, error }) {
+function SetupPage({ data, activeBranchId, status, error, page }) {
     const [editingTankId, setEditingTankId] = useState(null);
     const [deletingProductId, setDeletingProductId] = useState(null);
     const [deletingPumpId, setDeletingPumpId] = useState(null);
     const [deletingTankId, setDeletingTankId] = useState(null);
+    const [addingPump, setAddingPump] = useState(false);
+    const [addingNozzle, setAddingNozzle] = useState(false);
     const formatLiters = (value) => `${new Intl.NumberFormat('en-PH', { maximumFractionDigits: 3 }).format(value)} L`;
+    const isSetupHome = page === 'setup';
+    const isTankPage = page === 'setup-tanks';
+    const isProductPage = page === 'setup-products';
     const selectedBranchId = data.activeBranchId || activeBranchId;
-    const activeBranch = data.branches.find((branch) => String(branch.id) === String(selectedBranchId));
     const activeProducts = data.products.filter((product) => product.isActive);
     const editingTank = data.tanks.find((tank) => tank.id === editingTankId);
     const deletingProduct = data.products.find((product) => product.id === deletingProductId);
@@ -517,14 +536,21 @@ function SetupPage({ data, activeBranchId, status, error }) {
 
     return (
         <>
-            <PageHeading eyebrow="Station configuration" title="Station setup" description="Manage measured tank stock and review each physical pump's fuel connections." />
+            <PageHeading
+                eyebrow="Station configuration"
+                title={isTankPage ? 'Fuel tanks' : isProductPage ? 'Fuel products' : 'Station setup'}
+                description={isTankPage
+                    ? 'Review configured tanks, update measured stock, and manage tank status.'
+                    : isProductPage
+                        ? 'Manage fuel types used by tanks and station operations.'
+                        : 'Register tanks and map each physical pump to its fuel nozzles.'}
+            />
             {status && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800" role="status">{status}</div>}
             {error && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800" role="alert">{error}</div>}
-            <div className="mb-5 grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
+            {isSetupHome && <div className="mb-5 grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
                 <Panel id="register-tank" title="Register a tank" subtitle="New tanks begin with the measured opening stock you enter.">
                     <ServerForm action="/setup/tanks" className="p-5">
                         <input name="branch_id" type="hidden" value={selectedBranchId || ''} />
-                        <Field label="Branch"><p className="flex min-h-10 items-center rounded-xl bg-slate-50 px-3.5 py-3 text-sm font-semibold text-slate-700">{activeBranch?.name || 'Select an active branch from the sidebar'}</p></Field>
                         <Field label="Tank code"><Input autoComplete="off" name="code" placeholder="Example: B1-P4-T01" required /></Field>
                         <Field label="Fuel type">
                             <Select name="fuel_product_id" required>
@@ -542,7 +568,7 @@ function SetupPage({ data, activeBranchId, status, error }) {
                         </Button>
                     </ServerForm>
                 </Panel>
-                <Panel allowOverflow title="Pump and nozzle map" subtitle="Each nozzle follows the current branch price for the fuel connected to its tank.">
+                <Panel allowOverflow title="Pump and nozzle map" subtitle="Each nozzle follows the current branch price for the fuel connected to its tank." action={<div className="flex flex-wrap gap-2"><Button className="min-h-9 px-3 py-2 text-xs" onClick={() => setAddingPump(true)}>＋ Add pump</Button><Button className="min-h-9 px-3 py-2 text-xs" onClick={() => setAddingNozzle(true)}>＋ Add nozzle</Button></div>}>
                     <div className="grid gap-3 p-5 sm:grid-cols-2">
                         {data.pumps.map((pump) => (
                             <article className="rounded-xl border border-slate-200 p-4" key={pump.id}>
@@ -601,27 +627,10 @@ function SetupPage({ data, activeBranchId, status, error }) {
                             </article>
                         ))}
                     </div>
-                    <details className="border-t border-slate-100 p-5">
-                        <summary className="cursor-pointer text-sm font-bold text-rose-700">＋ Add pump or nozzle</summary>
-                        <ServerForm action="/setup/pumps" className="mt-4 grid gap-3 md:grid-cols-2">
-                            <input name="branch_id" type="hidden" value={selectedBranchId || ''} />
-                            <Field label="Internal pump code"><Input name="code" placeholder="B1-P4" required /></Field>
-                            <Field label="Physical pump label"><Input name="label" placeholder="Tatsuno P#4" required /></Field>
-                            <div className="flex items-end"><Button type="submit">Add pump</Button></div>
-                        </ServerForm>
-                        <p className="mt-4 border-t border-slate-100 pt-4 text-sm font-semibold text-slate-600">Connect a nozzle to an active tank</p>
-                        <ServerForm action="/setup/nozzles" className="mt-4 grid gap-3 md:grid-cols-2">
-                            <input name="branch_id" type="hidden" value={selectedBranchId || ''} />
-                            <Field label="Internal pump code"><Input name="pump_code" placeholder="B1-P4" required /></Field>
-                            <Field label="Physical pump label"><Input name="pump_label" placeholder="Tatsuno P#4" /></Field>
-                            <Field label="Nozzle code"><Input name="nozzle_code" placeholder="B1-P4-N1" required /></Field>
-                            <Field label="Connected tank"><Select name="fuel_tank_id" required><option value="">Choose tank</option>{data.tanks.filter((tank) => tank.isActive && (!activeBranchId || String(tank.branchId) === String(activeBranchId))).map((tank) => <option key={tank.id} value={tank.id}>{tank.branchName} · {tank.code} · {tank.productName}</option>)}</Select></Field>
-                            <div className="flex items-end"><Button type="submit">Add nozzle</Button></div>
-                        </ServerForm>
-                    </details>
                 </Panel>
             </div>
-            <Panel title="Configured tanks" subtitle="Edit measured stock with a reason; archived tanks and their movement history are retained.">
+            }
+            {isTankPage && <Panel title="Configured tanks" subtitle="Edit measured stock with a reason; archived tanks and their movement history are retained.">
                 <DataTable headers={['Tank', 'Fuel · Branch', 'Current stock', 'Status', 'Actions']}>
                     {data.tanks.map((tank) => (
                         <tr key={tank.id}>
@@ -646,7 +655,7 @@ function SetupPage({ data, activeBranchId, status, error }) {
                     ))}
                     {!data.tanks.length && <tr><td className="px-5 py-8 text-center text-slate-500" colSpan="5">No tanks configured for this branch.</td></tr>}
                 </DataTable>
-            </Panel>
+            </Panel>}
             {editingTank && editingTank.isActive && <SetupEditModal onClose={() => setEditingTankId(null)} title={`Edit tank · ${editingTank.code}`}>
                 <ServerForm action={`/setup/tanks/${editingTank.id}`} className="grid gap-4 sm:grid-cols-2" method="PUT">
                     <Field label="Capacity (L)"><Input defaultValue={editingTank.capacity} min="0.001" name="capacity_liters" required step="0.001" type="number" /></Field>
@@ -656,7 +665,7 @@ function SetupPage({ data, activeBranchId, status, error }) {
                     <div className="flex items-end sm:col-span-2"><Button type="submit">Save tank</Button></div>
                 </ServerForm>
             </SetupEditModal>}
-            {deletingPump && <SetupEditModal onClose={() => setDeletingPumpId(null)} title={`Delete ${deletingPump.label || deletingPump.code}?`}>
+            {isSetupHome && deletingPump && <SetupEditModal onClose={() => setDeletingPumpId(null)} title={`Delete ${deletingPump.label || deletingPump.code}?`}>
                 <div className="grid gap-5">
                     <p className="text-sm leading-6 text-slate-600">This permanently removes the pump and its connected nozzles, if none of them have recorded sales. Pumps with sales history cannot be deleted; archive them to preserve the audit trail.</p>
                     <div className="flex flex-wrap justify-end gap-2">
@@ -667,7 +676,7 @@ function SetupPage({ data, activeBranchId, status, error }) {
                     </div>
                 </div>
             </SetupEditModal>}
-            {deletingTank && <SetupEditModal onClose={() => setDeletingTankId(null)} title={`Delete tank ${deletingTank.code}?`}>
+            {isTankPage && deletingTank && <SetupEditModal onClose={() => setDeletingTankId(null)} title={`Delete tank ${deletingTank.code}?`}>
                 <div className="grid gap-5">
                     <p className="text-sm leading-6 text-slate-600">This permanently removes the tank and any connected nozzles only when it has no operational history. A zero opening-stock entry is removed with the tank; tanks with other history must be archived so their records remain auditable.</p>
                     <div className="flex flex-wrap justify-end gap-2">
@@ -678,7 +687,7 @@ function SetupPage({ data, activeBranchId, status, error }) {
                     </div>
                 </div>
             </SetupEditModal>}
-            <div className="mt-5">
+            {isProductPage && <div>
                 <Panel title="Fuel products" subtitle="Archive products to keep their history. Only products with no linked records can be deleted.">
                     <ServerForm action="/setup/products" className="grid gap-3 p-5 sm:grid-cols-[1fr_auto]">
                         <Field label="New fuel product"><Input name="name" placeholder="Fuel product name" required /></Field>
@@ -700,8 +709,8 @@ function SetupPage({ data, activeBranchId, status, error }) {
                         </div>)}
                     </div>
                 </Panel>
-            </div>
-            {deletingProduct && <SetupEditModal onClose={() => setDeletingProductId(null)} title={`Delete ${deletingProduct.name}?`}>
+            </div>}
+            {isProductPage && deletingProduct && <SetupEditModal onClose={() => setDeletingProductId(null)} title={`Delete ${deletingProduct.name}?`}>
                 <div className="grid gap-5">
                     <p className="text-sm leading-6 text-slate-600">This permanently removes the fuel type. Products linked to tanks, prices, sales, or credit agreements cannot be deleted; archive those products to preserve history.</p>
                     <div className="flex flex-wrap justify-end gap-2">
@@ -711,6 +720,23 @@ function SetupPage({ data, activeBranchId, status, error }) {
                         </ServerForm>
                     </div>
                 </div>
+            </SetupEditModal>}
+            {isSetupHome && addingPump && <SetupEditModal onClose={() => setAddingPump(false)} title="Add pump">
+                <ServerForm action="/setup/pumps" className="grid gap-4 sm:grid-cols-2">
+                    <input name="branch_id" type="hidden" value={selectedBranchId || ''} />
+                    <Field label="Internal pump code"><Input autoComplete="off" name="code" placeholder="B1-P4" required /></Field>
+                    <Field label="Physical pump label"><Input name="label" placeholder="Tatsuno P#4" required /></Field>
+                    <div className="flex justify-end sm:col-span-2"><Button type="submit">Add pump</Button></div>
+                </ServerForm>
+            </SetupEditModal>}
+            {isSetupHome && addingNozzle && <SetupEditModal onClose={() => setAddingNozzle(false)} title="Add nozzle">
+                <ServerForm action="/setup/nozzles" className="grid gap-4 sm:grid-cols-2">
+                    <input name="branch_id" type="hidden" value={selectedBranchId || ''} />
+                    <Field label="Pump"><Select name="pump_code" required><option value="">Choose pump</option>{data.pumps.filter((pump) => pump.isActive && (!activeBranchId || String(pump.branchId) === String(activeBranchId))).map((pump) => <option key={pump.id} value={pump.code}>{pump.label || pump.code} · {pump.code}</option>)}</Select></Field>
+                    <Field label="Nozzle code"><Input autoComplete="off" name="nozzle_code" placeholder="B1-P4-N1" required /></Field>
+                    <Field label="Connected tank"><Select name="fuel_tank_id" required><option value="">Choose tank</option>{data.tanks.filter((tank) => tank.isActive && (!activeBranchId || String(tank.branchId) === String(activeBranchId))).map((tank) => <option key={tank.id} value={tank.id}>{tank.branchName} · {tank.code} · {tank.productName}</option>)}</Select></Field>
+                    <div className="flex items-end justify-end"><Button type="submit">Add nozzle</Button></div>
+                </ServerForm>
             </SetupEditModal>}
         </>
     );
@@ -831,12 +857,14 @@ function App({ root }) {
     const [notificationActionBusy, setNotificationActionBusy] = useState(false);
     const notificationsRef = useRef(null);
     const page = root.dataset.page || 'dashboard';
+    const isSetupPage = ['setup', 'setup-tanks', 'setup-products'].includes(page);
+    const [openNavigation, setOpenNavigation] = useState(() => isSetupPage ? 'setup' : ['inventory', 'inventory-history'].includes(page) ? 'inventory' : null);
     const authenticated = root.dataset.authenticated === 'true';
     const isOwner = root.dataset.isOwner === 'true';
     const canSwitchBranch = root.dataset.canSwitchBranch === 'true';
     const branchOptions = JSON.parse(root.dataset.branchOptions || '[]');
     const userName = root.dataset.userName || 'Station Manager';
-    const setupData = page === 'setup' ? JSON.parse(root.dataset.setupData || '{"branches":[],"products":[],"tanks":[],"pumps":[]}') : null;
+    const setupData = isSetupPage ? JSON.parse(root.dataset.setupData || '{"branches":[],"products":[],"tanks":[],"pumps":[]}') : null;
 
     const loadNotifications = useCallback(async () => {
         setNotificationsLoading(true);
@@ -954,7 +982,7 @@ function App({ root }) {
         let cancelled = false;
         const workspaceUrl = new URL(root.dataset.workspaceUrl, window.location.origin);
         const pageUrl = new URL(window.location.href);
-        ['sales_page', 'deliveries_page', 'adjustments_page', 'my_sales'].forEach((parameter) => {
+        ['sales_page', 'credit_sales_page', 'deliveries_page', 'adjustments_page', 'my_sales'].forEach((parameter) => {
             if (pageUrl.searchParams.has(parameter)) {
                 workspaceUrl.searchParams.set(parameter, pageUrl.searchParams.get(parameter));
             }
@@ -963,6 +991,8 @@ function App({ root }) {
             dashboard: '7',
             transactions: '10',
             deliveries: '5',
+            inventory: '10',
+            'inventory-history': '10',
             sales: '10',
         };
         if (pageSizes[page]) workspaceUrl.searchParams.set('per_page', pageSizes[page]);
@@ -989,17 +1019,32 @@ function App({ root }) {
     const pageContent = {
         dashboard: workspace && <WorkspacePage data={workspace} page="dashboard" root={root} userName={userName} />,
         inventory: workspace && <WorkspacePage data={workspace} page="inventory" root={root} userName={userName} />,
+        'inventory-history': workspace && <WorkspacePage data={workspace} page="inventory-history" root={root} userName={userName} />,
         sales: workspace && <WorkspacePage data={workspace} page="sales" root={root} userName={userName} />,
         transactions: workspace && <WorkspacePage data={workspace} page="transactions" root={root} userName={userName} />,
         deliveries: workspace && <WorkspacePage data={workspace} page="deliveries" root={root} userName={userName} />,
         adjustments: workspace && <WorkspacePage data={workspace} page="adjustments" root={root} userName={userName} />,
         prices: workspace && <WorkspacePage data={workspace} page="prices" root={root} userName={userName} />,
         reports: workspace && <WorkspacePage data={workspace} page="reports" root={root} userName={userName} />,
-        credit: <FuelCredit root={root} />,
         setup: <SetupPage
             activeBranchId={root.dataset.activeBranchId}
             data={setupData}
             error={root.dataset.error}
+            page={page}
+            status={root.dataset.status}
+        />,
+        'setup-tanks': <SetupPage
+            activeBranchId={root.dataset.activeBranchId}
+            data={setupData}
+            error={root.dataset.error}
+            page={page}
+            status={root.dataset.status}
+        />,
+        'setup-products': <SetupPage
+            activeBranchId={root.dataset.activeBranchId}
+            data={setupData}
+            error={root.dataset.error}
+            page={page}
             status={root.dataset.status}
         />,
         users: workspace && <WorkspacePage data={workspace} page="users" root={root} userName={userName} />,
@@ -1040,6 +1085,30 @@ function App({ root }) {
                     <p className="px-3 pb-2 text-[9px] font-extrabold uppercase tracking-[0.2em] text-white/40">Workspace</p>
                     {visibleNavigation.map((item) => {
                         const active = page === item.page;
+                        if (item.children) {
+                            const menuOpen = openNavigation === item.page;
+                            const sectionActive = active || item.children.some((child) => (
+                                child.page === page && (!child.dialog || new URLSearchParams(window.location.search).get('inventory_dialog') === child.dialog)
+                            ));
+                            return <div key={item.label}>
+                                <div className={`flex items-center rounded-lg text-sm font-semibold transition ${sectionActive ? 'primary-gradient text-white shadow-md shadow-black/15' : 'text-white/75 hover:bg-white/[0.09] hover:text-white'}`}>
+                                    <a className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5" href={item.href} onClick={() => setMobileNavOpen(false)}>
+                                        <span className="grid size-6 place-items-center text-base">{item.icon}</span>
+                                        <span>{item.label}</span>
+                                        {sectionActive && <span className="ml-auto size-1.5 rounded-full bg-white/80" />}
+                                    </a>
+                                    <button aria-expanded={menuOpen} aria-label={`${menuOpen ? 'Collapse' : 'Expand'} ${item.label} menu`} className="grid size-10 shrink-0 place-items-center rounded-r-lg text-white/70 hover:bg-white/10 hover:text-white" onClick={() => setOpenNavigation((open) => open === item.page ? null : item.page)} type="button">
+                                        <svg aria-hidden="true" className={`size-4 transition-transform ${menuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+                                    </button>
+                                </div>
+                                {menuOpen && <div className="ml-6 mt-1 space-y-1 border-l border-white/15 pl-3">
+                                    {item.children.map((child) => {
+                                        const childActive = page === child.page && (!child.dialog || new URLSearchParams(window.location.search).get('inventory_dialog') === child.dialog);
+                                        return <a className={`block rounded-lg px-3 py-2 text-xs font-semibold transition ${childActive ? 'primary-gradient text-white shadow-md shadow-black/15' : 'text-white/65 hover:bg-white/[0.08] hover:text-white'}`} href={child.href} key={child.label} onClick={() => setMobileNavOpen(false)}>{child.label}</a>;
+                                    })}
+                                </div>}
+                            </div>;
+                        }
                         return <a className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition ${active ? 'primary-gradient text-white shadow-md shadow-black/15' : 'text-white/75 hover:bg-white/[0.09] hover:text-white'}`} href={item.href} key={item.label} onClick={() => setMobileNavOpen(false)}><span className="grid size-6 place-items-center text-base">{item.page === 'sales' ? <svg aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" viewBox="0 0 24 24"><path d="M5 3h14v18l-2-1.5L15 21l-3-1.5L9 21l-2-1.5L5 21V3Z" /><path d="M9 8h6M9 12h2" /><path d="M14.5 15.5c0-.8-.6-1.2-1.5-1.2s-1.5.4-1.5 1.2.6 1.2 1.5 1.2 1.5.4 1.5 1.2-.6 1.2-1.5 1.2-1.5-.4-1.5-1.2M13 13.5v7" /></svg> : item.icon}</span><span>{item.label}</span>{active && <span className="ml-auto size-1.5 rounded-full bg-white/80" />}</a>;
                     })}
                 </nav>
@@ -1134,8 +1203,8 @@ function App({ root }) {
                 </header>
                 <main className="workspace-content mx-auto min-w-0 max-w-[1500px] px-4 py-6 sm:px-7 sm:py-8">
                     {notice && <div className="mb-5 flex items-start justify-between gap-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800" role="status">{notice}<Button aria-label="Dismiss message" className="min-h-7 rounded-lg px-2 py-1 text-xs" onClick={() => setNotice('')}>×</Button></div>}
-                    {page !== 'setup' && root.dataset.status && <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800" role="status">{root.dataset.status}</div>}
-                    {page !== 'setup' && root.dataset.error && <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800" role="alert">{root.dataset.error}</div>}
+                    {!isSetupPage && root.dataset.status && <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800" role="status">{root.dataset.status}</div>}
+                    {!isSetupPage && root.dataset.error && <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800" role="alert">{root.dataset.error}</div>}
                     {workspaceError && <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800" role="alert">Could not load station data: {workspaceError}</div>}
                     {page !== 'settings' && !workspace && !workspaceError && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-500">Loading live station data…</p>}
                     {pageContent[page] || (workspace && <WorkspacePage data={workspace} page="dashboard" root={root} userName={userName} />)}

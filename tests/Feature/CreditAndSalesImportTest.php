@@ -168,6 +168,42 @@ class CreditAndSalesImportTest extends TestCase
         $this->assertSame(2, FuelCreditPayment::where('fuel_credit_agreement_id', $agreement->id)->count());
     }
 
+    public function test_staff_can_record_credit_sales_from_sales_flow_and_workspace_separates_credit_transactions(): void
+    {
+        [$branch, $manager, $tank, $nozzle] = $this->station();
+        $customer = FuelCreditCustomer::create([
+            'branch_id' => $branch->id,
+            'name' => 'Credit Sale Customer',
+            'created_by' => $manager->id,
+        ]);
+        $staff = User::factory()->create(['role' => UserRole::Staff, 'branch_id' => $branch->id]);
+
+        $this->actingAs($staff)->getJson(route('api.credit.customers.index'))
+            ->assertOk()
+            ->assertJsonPath('data.data.0.name', $customer->name);
+        $this->postJson(route('api.credit.agreements.store'), [
+            'fuel_credit_customer_id' => $customer->id,
+            'fuel_nozzle_id' => $nozzle->id,
+            'liters' => '8',
+            'receipt_number' => 'CREDIT-RECEIPT-1',
+            'sold_at' => now()->toIso8601String(),
+            'monthly_payment_amount' => '100',
+            'first_due_date' => today()->toDateString(),
+        ])->assertCreated()
+            ->assertJsonPath('data.customer.name', $customer->name)
+            ->assertJsonPath('data.value_borrowed', 478);
+
+        $this->assertSame(92.0, (float) $tank->movements()->sum('signed_quantity_liters'));
+        $this->actingAs($staff)->getJson(route('api.workspace', ['per_page' => 10]))
+            ->assertOk()
+            ->assertJsonCount(0, 'sales')
+            ->assertJsonPath('credit_sales.0.customer', $customer->name)
+            ->assertJsonPath('credit_sales.0.receipt', 'CREDIT-RECEIPT-1')
+            ->assertJsonPath('credit_sales.0.tank', $tank->code)
+            ->assertJsonPath('credit_sales.0.balance', 478)
+            ->assertJsonPath('pagination.credit_sales.total', 1);
+    }
+
     public function test_credit_records_and_private_documents_are_branch_scoped(): void
     {
         Storage::fake('local');
@@ -503,7 +539,7 @@ class CreditAndSalesImportTest extends TestCase
     {
         Storage::fake('local');
         [$branch, $manager, $tank] = $this->station(stock: 20);
-        $this->actingAs($manager)->post(route('deliveries.store'), [
+        $this->actingAs($manager)->from('/inventory')->post(route('deliveries.store'), [
             'fuel_tank_id' => $tank->id,
             'supplier_name' => 'Verified Supplier',
             'delivery_reference' => 'INV-100',
@@ -511,7 +547,7 @@ class CreditAndSalesImportTest extends TestCase
             'cost_per_liter' => 45,
             'received_at' => now()->subMinutes(5)->toDateTimeString(),
             'invoice' => UploadedFile::fake()->create('invoice.pdf', 10, 'application/pdf'),
-        ])->assertRedirect(route('deliveries.index'));
+        ])->assertRedirect('/inventory');
 
         $delivery = FuelDelivery::firstOrFail();
         $this->assertNotNull($delivery->invoice_path);

@@ -239,6 +239,10 @@ class ReportController extends Controller
         $lastMonth = $range?->last_sale
             ? Carbon::parse($range->last_sale)->startOfMonth()
             : $firstMonth->copy();
+        $currentMonth = now()->startOfMonth();
+        if ($lastMonth->lt($currentMonth)) {
+            $lastMonth = $currentMonth;
+        }
         $months = [];
         for ($month = $lastMonth->copy(); $month->gte($firstMonth); $month->subMonth()) {
             $months[] = [

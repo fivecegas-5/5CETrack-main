@@ -45,7 +45,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             ->name('api.sales.import-batches.show');
         Route::post('/api/sales/import-batches/{batch}/confirm', [SalesImportController::class, 'confirm'])
             ->name('api.sales.import-batches.confirm');
-        Route::get('/credit', static fn () => view('operations.credit'))->name('credit.index');
+        Route::get('/credit', static fn () => redirect()->route('sales.index'))->name('credit.index');
     });
     Route::get('/api/notifications', [NotificationController::class, 'index'])
         ->name('api.notifications.index');
@@ -67,12 +67,20 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/sales', [FuelOperationController::class, 'storeSale'])
         ->middleware('role:owner,staff')
         ->name('sales.store');
+    Route::middleware('role:owner,staff')->group(function (): void {
+        Route::get('/api/credit/customers', [FuelCreditController::class, 'customers'])
+            ->name('api.credit.customers.index');
+        Route::post('/api/credit/agreements', [FuelCreditController::class, 'storeAgreement'])
+            ->name('api.credit.agreements.store');
+    });
     Route::get('/', DashboardController::class)
         ->middleware('role:owner,staff')
         ->name('dashboard');
 
     Route::middleware('role:owner')->group(function (): void {
         Route::get('/reports', static fn () => view('operations.reports'))->name('reports.index');
+        Route::get('/inventory/history', static fn () => view('operations.inventory-history'))
+            ->name('inventory.history.index');
         Route::get('/api/dashboard', [DashboardController::class, 'data'])->name('api.dashboard');
 
         Route::get('/fuel-prices', [FuelOperationController::class, 'prices'])->name('prices.index');
@@ -95,6 +103,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         Route::post('/adjustments/{adjustment}/approve', [FuelOperationController::class, 'approveAdjustment'])->name('adjustments.approve');
         Route::post('/adjustments/{adjustment}/reject', [FuelOperationController::class, 'rejectAdjustment'])->name('adjustments.reject');
 
+        Route::get('/setup/tanks', [SetupController::class, 'tanks'])->name('setup.tanks.index');
+        Route::get('/setup/products', [SetupController::class, 'products'])->name('setup.products.index');
         Route::get('/setup', [SetupController::class, 'index'])->name('setup.index');
         Route::post('/setup/branches', [SetupController::class, 'storeBranch'])->name('setup.branches');
         Route::put('/setup/branches/{branch}', [SetupController::class, 'updateBranch'])->name('setup.branches.update');
@@ -145,8 +155,6 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         Route::get('/api/alerts/low-stock', [ReportController::class, 'lowStockAlerts'])
             ->name('api.alerts.low-stock');
 
-        Route::get('/api/credit/customers', [FuelCreditController::class, 'customers'])
-            ->name('api.credit.customers.index');
         Route::get('/api/credit/customers/export.csv', [FuelCreditController::class, 'exportCustomers'])
             ->name('api.credit.customers.export');
         Route::get('/api/credit/customers/export.xlsx', [FuelCreditController::class, 'exportCustomersXlsx'])
@@ -163,8 +171,6 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             ->name('api.credit.agreements.index');
         Route::get('/api/credit/agreements/{agreement}', [FuelCreditController::class, 'showAgreement'])
             ->name('api.credit.agreements.show');
-        Route::post('/api/credit/agreements', [FuelCreditController::class, 'storeAgreement'])
-            ->name('api.credit.agreements.store');
         Route::post('/api/credit/agreements/{agreement}/void', [FuelCreditController::class, 'voidAgreement'])
             ->name('api.credit.agreements.void');
         Route::post('/api/credit/agreements/{agreement}/payments', [FuelCreditController::class, 'storePayment'])

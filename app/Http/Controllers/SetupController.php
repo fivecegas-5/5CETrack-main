@@ -28,7 +28,7 @@ class SetupController extends Controller
 {
     use ResolvesBranchContext;
 
-    public function index(Request $request): View
+    public function index(Request $request, string $page = 'setup'): View
     {
         $activeBranchId = $this->branchId($request);
         $allBranches = Branch::visibleTo($request->user())->orderBy('name')->get();
@@ -64,6 +64,12 @@ class SetupController extends Controller
         );
 
         return view('setup.index', [
+            'setupPage' => $page,
+            'setupTitle' => match ($page) {
+                'setup-tanks' => 'Fuel tanks',
+                'setup-products' => 'Fuel products',
+                default => 'Station setup',
+            },
             'branches' => $branches,
             'products' => $products,
             'tanks' => $tanks,
@@ -128,6 +134,16 @@ class SetupController extends Controller
             ],
             'canChooseBranch' => $request->user()->isOwner() && $request->user()->branch_id === null,
         ]);
+    }
+
+    public function tanks(Request $request): View
+    {
+        return $this->index($request, 'setup-tanks');
+    }
+
+    public function products(Request $request): View
+    {
+        return $this->index($request, 'setup-products');
     }
 
     public function storeBranch(Request $request): RedirectResponse

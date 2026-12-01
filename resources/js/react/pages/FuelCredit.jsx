@@ -20,8 +20,8 @@ function Field({ label, children }) {
     return <label className="grid gap-1.5 text-sm font-semibold text-slate-700">{label}{children}</label>;
 }
 
-function Input(props) {
-    return <input className="min-h-10 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-rose-400 focus:ring-4 focus:ring-rose-100" {...props} />;
+function Input({ className = '', ...props }) {
+    return <input className={`min-h-10 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-rose-400 focus:ring-4 focus:ring-rose-100 ${className}`} {...props} />;
 }
 
 function Select({ children, ...props }) {
@@ -36,13 +36,14 @@ function Panel({ title, children, subtitle }) {
     return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><header className="border-b border-slate-100 px-5 py-4"><h2 className="font-bold text-slate-900">{title}</h2>{subtitle && <p className="mt-1 text-xs text-slate-500">{subtitle}</p>}</header>{children}</section>;
 }
 
-export function FuelCredit({ root }) {
+export function FuelCredit({ root, managementOnly = false }) {
     const [customers, setCustomers] = useState([]);
     const [agreements, setAgreements] = useState([]);
     const [pumps, setPumps] = useState([]);
     const [nozzles, setNozzles] = useState([]);
     const [selectedPumpId, setSelectedPumpId] = useState('');
     const [selectedNozzleId, setSelectedNozzleId] = useState('');
+    const [cancellationAgreement, setCancellationAgreement] = useState(null);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
@@ -158,13 +159,14 @@ export function FuelCredit({ root }) {
         );
     }
 
-    async function cancelAgreement(event, agreement) {
+    async function cancelAgreement(event) {
         event.preventDefault();
         const reason = new FormData(event.currentTarget).get('reason');
-        await runAction(
-            () => submitJson(`${root.dataset.creditAgreementsUrl}/${agreement.id}/void`, 'POST', { reason }),
+        const cancelled = await runAction(
+            () => submitJson(`${root.dataset.creditAgreementsUrl}/${cancellationAgreement.id}/void`, 'POST', { reason }),
             'Agreement cancelled and the inventory movement reversed.',
         );
+        if (cancelled) setCancellationAgreement(null);
     }
 
     async function reversePayment(event, payment) {
@@ -178,10 +180,10 @@ export function FuelCredit({ root }) {
 
     return (
         <>
-            <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Customer accounts</p><h1 className="text-3xl font-extrabold text-slate-900">Fuel credit</h1><p className="mt-1 text-sm text-slate-500">Customers can be edited or archived. Issued agreements and payments retain their financial audit history.</p></div>
+            {!managementOnly && <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Customer accounts</p><h1 className="text-3xl font-extrabold text-slate-900">Fuel credit</h1><p className="mt-1 text-sm text-slate-500">Customers can be edited or archived. Issued agreements and payments retain their financial audit history.</p></div>}
             {error && <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{error}</div>}
             {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800" role="status">{notice}</div>}
-            <div className="mb-5 grid gap-5 xl:grid-cols-2">
+            {!managementOnly && <div className="mb-5 grid gap-5 xl:grid-cols-2">
                 <Panel title="Add customer" subtitle="Customer records belong to the selected branch">
                     <form className="grid gap-3 p-5" onSubmit={(event) => saveCustomer(event)}>
                         <Field label="Customer name"><Input name="name" required /></Field>
@@ -214,12 +216,22 @@ export function FuelCredit({ root }) {
                         {availablePumps.length > 0 && !availableNozzles.length && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" role="status">
                             No active pump nozzles are configured for {root.dataset.branchName || 'this branch'}. <a className="font-bold underline" href="/setup">Open Station Setup to connect a nozzle to a tank.</a>
                         </div>}
-                        <div className="grid gap-3 sm:grid-cols-2"><Field label="Liters"><Input min="0.001" name="liters" required step="0.001" type="number" /></Field><Field label="Monthly payment"><Input min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></Field></div>
+                        <div className="grid gap-3 sm:grid-cols-2"><Field label="Liters"><Input min="0.001" name="liters" required step="0.001" type="number" /></Field><Field label="Monthly payment"><div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-semibold text-slate-500">₱</span><Input className="pl-8" min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></div></Field></div>
                         <Field label="First due date"><Input min={new Date().toISOString().slice(0, 10)} name="first_due_date" required type="date" /></Field>
                         <Button disabled={busy} type="submit">Create agreement</Button>
                     </form>
                 </Panel>
-            </div>
+            </div>}
+            {managementOnly && <div className="mb-5">
+                <Panel title="Add customer" subtitle="Customer records belong to the selected branch">
+                    <form className="grid gap-3 p-5 sm:grid-cols-3" onSubmit={(event) => saveCustomer(event)}>
+                        <Field label="Customer name"><Input name="name" required /></Field>
+                        <Field label="Email (optional)"><Input autoComplete="email" name="email" type="email" /></Field>
+                        <Field label="Phone"><Input name="phone" /></Field>
+                        <Button className="sm:col-span-3 sm:justify-self-start" disabled={busy} type="submit">Add customer</Button>
+                    </form>
+                </Panel>
+            </div>}
             <Panel title="Customers" subtitle={`${customers.length} records`}>
                 <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs text-slate-500">Formatted customer spreadsheet with the same fields as the sales report export.</p>
@@ -255,12 +267,9 @@ export function FuelCredit({ root }) {
                                     <Field label="Paid at"><Input defaultValue={localDateTime()} max={localDateTime()} name="paid_at" required type="datetime-local" /></Field>
                                     <Field label="Method"><Select name="payment_method"><option value="">Unspecified</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></Select></Field>
                                     <Field label="Reference"><Input name="reference" /></Field>
-                                    <Field label="Notes"><Input className="sm:col-span-3" name="notes" /></Field>
                                     <div className="flex items-end"><Button disabled={busy} type="submit">Record payment</Button></div>
                                 </form>
-                                {agreement.can_cancel && <form className="grid content-end gap-2" onSubmit={(event) => cancelAgreement(event, agreement)}>
-                                    <Field label="Cancellation reason"><Input name="reason" required /></Field><Button disabled={busy} type="submit">Cancel and reverse</Button>
-                                </form>}
+                                {agreement.can_cancel && <button className="min-h-10 rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60" disabled={busy} onClick={() => setCancellationAgreement(agreement)} type="button">Cancel and reverse</button>}
                             </div>}
                             {!!agreement.payments?.length && <div className="mt-4 border-t border-slate-100 pt-4">
                                 <h4 className="mb-2 text-sm font-bold text-slate-800">Payment history</h4>
@@ -284,6 +293,23 @@ export function FuelCredit({ root }) {
                     </div>
                 </Panel>
             </div>
+            {cancellationAgreement && <div className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-slate-950/50 p-4" onMouseDown={(event) => {
+                if (event.target === event.currentTarget && !busy) setCancellationAgreement(null);
+            }}>
+                <section aria-labelledby="cancel-agreement-title" aria-modal="true" className="my-auto w-full max-w-md rounded-2xl bg-white shadow-2xl" role="dialog">
+                    <header className="border-b border-slate-100 px-5 py-4">
+                        <h2 className="text-lg font-bold text-slate-900" id="cancel-agreement-title">Cancel credit agreement?</h2>
+                        <p className="mt-1 text-sm text-slate-500">The inventory movement will be reversed. Enter a reason for the audit history.</p>
+                    </header>
+                    <form className="grid gap-4 p-5" onSubmit={cancelAgreement}>
+                        <Field label="Cancellation reason"><Input autoFocus maxLength="1000" name="reason" required /></Field>
+                        <div className="flex justify-end gap-2">
+                            <button className="min-h-10 rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50" disabled={busy} onClick={() => setCancellationAgreement(null)} type="button">Keep agreement</button>
+                            <Button className="!bg-rose-700 hover:!bg-rose-800" disabled={busy} type="submit">{busy ? 'Cancelling…' : 'Confirm cancellation'}</Button>
+                        </div>
+                    </form>
+                </section>
+            </div>}
         </>
     );
 }

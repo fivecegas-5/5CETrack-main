@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { requestJson } from './api.js';
+import { FuelCredit } from './FuelCredit.jsx';
 
 const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content ?? '';
 const money = (value) => `₱${Number(value ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -14,6 +15,8 @@ const fuelOrder = (name) => {
     if (normalized.includes('diesel')) return 2;
     return 3;
 };
+const fuelTextTone = (name) => ['text-emerald-700', 'text-rose-700', 'text-amber-700', 'text-blue-700'][fuelOrder(name)];
+const fuelBarTone = (name) => ['bg-emerald-600', 'bg-rose-600', 'bg-amber-500', 'bg-blue-600'][fuelOrder(name)];
 const compareFuelNames = (left, right) => fuelOrder(left) - fuelOrder(right) || left.localeCompare(right);
 const localDateTime = (offsetMinutes = 0) => {
     const now = new Date();
@@ -40,8 +43,8 @@ function Field({ label, children }) {
     return <label className="grid min-w-0 gap-1.5 text-sm font-semibold text-slate-700">{label}{children}</label>;
 }
 
-function Input(props) {
-    return <input className="min-h-10 min-w-0 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-rose-400 focus:ring-4 focus:ring-rose-100" {...props} />;
+function Input({ className = '', ...props }) {
+    return <input className={`min-h-10 min-w-0 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-rose-400 focus:ring-4 focus:ring-rose-100 ${className}`} {...props} />;
 }
 
 function Select({ children, ...props }) {
@@ -182,15 +185,9 @@ function Status({ children }) {
     return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${styles}`}>{children}</span>;
 }
 
-function BranchField({ root, data }) {
+function BranchField({ root }) {
     if (root.dataset.canSwitchBranch !== 'true') return null;
-    const activeBranch = data.branches.find((branch) => String(branch.id) === root.dataset.activeBranchId);
-    return (
-        <>
-            <input name="branch_id" type="hidden" value={root.dataset.activeBranchId || ''} />
-            <Field label="Branch"><p className="flex min-h-10 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">{activeBranch?.name || 'Select an active branch from the sidebar'}</p></Field>
-        </>
-    );
+    return <input name="branch_id" type="hidden" value={root.dataset.activeBranchId || ''} />;
 }
 
 function SalesTable({ sales, emptyMessage = 'No sales recorded in this database yet.' }) {
@@ -344,10 +341,37 @@ function Dashboard({ data, userName }) {
     );
 }
 
-function Inventory({ data }) {
+function Inventory({ data, isOwner, root }) {
+    const [stockTankId, setStockTankId] = useState(null);
+    const [adjustmentTankId, setAdjustmentTankId] = useState(null);
+    const [historyDialog, setHistoryDialog] = useState(() => (
+        new URLSearchParams(window.location.search).get('inventory_dialog') === 'inventory' ? 'inventory' : null
+    ));
     const branchName = data.branches.find((branch) => branch.id === data.active_branch_id)?.name;
     const highlightedTankId = new URLSearchParams(window.location.search).get('highlight_tank');
     const highlightedTank = data.inventory.find((tank) => String(tank.id) === highlightedTankId);
+    const stockTank = data.inventory.find((tank) => tank.id === stockTankId);
+    const adjustmentTank = data.inventory.find((tank) => tank.id === adjustmentTankId);
+    const activeTankIdsWithNozzles = new Set(data.pumps.flatMap((pump) => (
+        pump.is_active
+            ? pump.nozzles.filter((nozzle) => nozzle.is_active).map((nozzle) => nozzle.tank_id)
+            : []
+    )));
+    const activePumps = data.pumps
+        .filter((pump) => pump.is_active)
+        .map((pump) => ({
+            ...pump,
+            nozzles: pump.nozzles.filter((nozzle) => nozzle.is_active)
+                .map((nozzle) => ({
+                    ...nozzle,
+                    tankRecord: data.inventory.find((tank) => tank.id === nozzle.tank_id),
+                }))
+                .filter((nozzle) => nozzle.tankRecord),
+        }))
+        .filter((pump) => pump.nozzles.length);
+    const unconnectedTanks = data.inventory.filter((tank) => (
+        tank.is_active && !activeTankIdsWithNozzles.has(tank.id)
+    ));
     const fuelSummary = data.inventory.reduce((groups, tank) => {
         const group = groups.get(tank.fuel) || {
             fuel: tank.fuel,
@@ -371,12 +395,52 @@ function Inventory({ data }) {
         { icon: 'bg-rose-50 text-rose-700', bar: 'bg-rose-600', value: 'text-rose-700' },
         { icon: 'bg-amber-50 text-amber-700', bar: 'bg-amber-500', value: 'text-amber-700' },
     ];
+    function openHistoryDialog(dialog) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('inventory_dialog', dialog);
+        window.history.replaceState({}, '', url.toString());
+        setHistoryDialog(dialog);
+    }
+
+    function closeHistoryDialog() {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('inventory_dialog');
+        window.history.replaceState({}, '', url.toString());
+        setHistoryDialog(null);
+    }
+
+    function TankActionCard({ tank, nozzle }) {
+        const percent = tank.capacity_liters > 0
+            ? Math.max(0, Math.min(100, tank.stock_liters / tank.capacity_liters * 100))
+            : 0;
+        return (
+            <article className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <p className="font-bold text-slate-900">{tank.code} · <span className={fuelTextTone(tank.fuel)}>{tank.fuel}</span></p>
+                        <p className="mt-1 text-xs font-medium text-slate-500">{tank.branch} · {tank.capacity_liters.toLocaleString('en-PH')} L capacity{nozzle ? ` · ${nozzle.code}` : ''}</p>
+                    </div>
+                    <strong className="text-sm text-slate-800">{liters(tank.stock_liters)}</strong>
+                </div>
+                <div aria-label={`${tank.code} stock level`} className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
+                    <div className={`h-full rounded-full ${fuelBarTone(tank.fuel)}`} style={{ width: `${percent}%` }} />
+                </div>
+                {isOwner && <div className="mt-4 flex flex-wrap gap-2">
+                    <ActionButton onClick={() => setStockTankId(tank.id)} type="button">＋ Add stock</ActionButton>
+                    <button className="min-h-9 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50" onClick={() => setAdjustmentTankId(tank.id)} type="button">Adjust stock</button>
+                </div>}
+            </article>
+        );
+    }
 
     return (
         <>
             <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
                 <div><h1 className="text-3xl font-extrabold text-slate-900">Fuel inventory</h1><p className="mt-1 text-sm text-slate-500">Monitor current fuel stock{branchName ? ` at ${branchName}` : ''}.</p></div>
-                <a className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-50" href="/setup">Manage tanks</a>
+                <div className="flex flex-wrap gap-2">
+                    <button className="min-h-10 rounded-xl border-2 border-slate-300 bg-white px-4 py-2 text-sm font-extrabold text-slate-700 transition hover:bg-slate-50" onClick={() => openHistoryDialog('inventory')} type="button">Inventory details</button>
+                    <a className="inline-flex min-h-10 items-center rounded-xl border-2 border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50" href="/setup">Manage tanks</a>
+                </div>
             </div>
             {highlightedTank && <section aria-labelledby="notification-tank-title" className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4">
                 <p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Low-stock notification</p>
@@ -414,29 +478,93 @@ function Inventory({ data }) {
                 })}
                 {!fuels.length && <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-500">No tank data found for this branch.</p>}
             </div>
-            <Panel title="Inventory details" subtitle="Stock and minimum levels are totaled by fuel type for the selected branch">
-                <Table headers={['Fuel type', 'Current stock', 'Minimum level', 'Status']}>
-                    {fuels.map((fuel) => {
-                        const low = fuel.activeCount > 0 && fuel.minimum > 0 && fuel.stock <= fuel.minimum;
-                        const status = fuel.activeCount === 0 ? 'Archived' : low ? 'Low stock' : 'In stock';
-                        return (
-                            <tr key={fuel.fuel}>
-                                <td className="px-4 py-3 font-semibold text-slate-900">
-                                    {fuel.fuel}
-                                    <small className="mt-1 block text-xs font-normal text-slate-500">{fuel.activeCount} active · {fuel.tankCount} total tanks</small>
-                                </td>
-                                <td className="px-4 py-3 font-semibold">{liters(fuel.stock)}</td>
-                                <td className="px-4 py-3">{liters(fuel.minimum)}</td>
-                                <td className="px-4 py-3"><Status>{status}</Status></td>
-                            </tr>
-                        );
-                    })}
-                    {!fuels.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="4">No inventory records for this branch.</td></tr>}
-                </Table>
+            <Panel
+                title="Pump and nozzle stock"
+                subtitle="View stock by connected tank and record deliveries or stock corrections."
+            >
+                <div className="grid gap-4 p-5">
+                    {activePumps.map((pump) => <section className="rounded-xl border border-slate-200 p-4" key={pump.id}>
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="font-bold text-slate-900">{pump.label || pump.code}</h3>
+                            <span className="text-xs text-slate-500">{pump.branch} · {pump.code}</span>
+                        </div>
+                        <div className="grid gap-3 md:grid-cols-2">
+                            {pump.nozzles.map((nozzle) => <TankActionCard key={nozzle.id} nozzle={nozzle} tank={nozzle.tankRecord} />)}
+                        </div>
+                    </section>)}
+                    {unconnectedTanks.length > 0 && <section>
+                        <h3 className="mb-3 text-sm font-bold text-slate-700">Tanks without an active nozzle</h3>
+                        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                            {unconnectedTanks.map((tank) => <TankActionCard key={tank.id} tank={tank} />)}
+                        </div>
+                    </section>}
+                    {!activePumps.length && !unconnectedTanks.length && <p className="py-5 text-center text-sm text-slate-500">No active tanks are configured for this branch.</p>}
+                </div>
             </Panel>
             {data.inventory.some((tank) => !tank.is_active) && (
                 <p className="mt-3 text-xs text-slate-500">Archived tanks remain included in the stock and capacity totals for audit visibility.</p>
             )}
+            {stockTank && isOwner && <EditModal onClose={() => setStockTankId(null)} title={`Add stock · ${stockTank.code}`}>
+                <p className="mb-4 text-sm leading-6 text-slate-600">This creates a pending delivery record. Stock is added to the inventory ledger after approval.</p>
+                <Form action="/deliveries" className="grid gap-4 sm:grid-cols-2">
+                    <input name="fuel_tank_id" type="hidden" value={stockTank.id} />
+                    <Field label="Tank"><p className="flex min-h-10 items-center rounded-xl bg-slate-50 px-3 text-sm font-semibold text-slate-700">{stockTank.branch} · {stockTank.code} · {stockTank.fuel}</p></Field>
+                    <Field label="Delivered liters"><Input min="0.001" name="delivered_liters" required step="0.001" type="number" /></Field>
+                    <Field label="Cost per liter"><Input min="0" name="cost_per_liter" required step="0.01" type="number" /></Field>
+                    <Field label="Supplier"><Input maxLength="255" name="supplier_name" /></Field>
+                    <Field label="Reference"><Input maxLength="100" name="delivery_reference" /></Field>
+                    <Field label="Received at"><Input defaultValue={localDateTime()} max={localDateTime()} name="received_at" required type="datetime-local" /></Field>
+                    <div className="flex items-end justify-end"><ActionButton className="min-h-10 px-4 text-sm" type="submit">Submit stock-in</ActionButton></div>
+                </Form>
+            </EditModal>}
+            {adjustmentTank && isOwner && <EditModal onClose={() => setAdjustmentTankId(null)} title={`Adjust stock · ${adjustmentTank.code}`}>
+                <p className="mb-4 text-sm leading-6 text-slate-600">Enter a positive quantity to add stock or a negative quantity to remove stock. Every request requires a reason and is recorded for review.</p>
+                <Form action="/adjustments" className="grid gap-4 sm:grid-cols-2">
+                    <input name="fuel_tank_id" type="hidden" value={adjustmentTank.id} />
+                    <Field label="Tank"><p className="flex min-h-10 items-center rounded-xl bg-slate-50 px-3 text-sm font-semibold text-slate-700">{adjustmentTank.branch} · {adjustmentTank.code} · {adjustmentTank.fuel}</p></Field>
+                    <Field label="Quantity change (L)"><Input name="quantity_change_liters" required step="0.001" type="number" /></Field>
+                    <Field label="Reason"><Input maxLength="1000" name="reason" required /></Field>
+                    <div className="flex items-end justify-end"><ActionButton className="min-h-10 px-4 text-sm" type="submit">Submit adjustment</ActionButton></div>
+                </Form>
+            </EditModal>}
+            {historyDialog === 'inventory' && <EditModal onClose={closeHistoryDialog} title="Inventory details">
+                <Panel title="Inventory details" subtitle="Stock and minimum levels are totaled by fuel type for the selected branch">
+                    <Table headers={['Fuel type', 'Current stock', 'Minimum level', 'Status']}>
+                        {fuels.map((fuel) => {
+                            const low = fuel.activeCount > 0 && fuel.minimum > 0 && fuel.stock <= fuel.minimum;
+                            const status = fuel.activeCount === 0 ? 'Archived' : low ? 'Low stock' : 'In stock';
+                            return (
+                                <tr key={fuel.fuel}>
+                                    <td className="px-4 py-3 font-semibold text-slate-900">
+                                        {fuel.fuel}
+                                        <small className="mt-1 block text-xs font-normal text-slate-500">{fuel.activeCount} active · {fuel.tankCount} total tanks</small>
+                                    </td>
+                                    <td className="px-4 py-3 font-semibold">{liters(fuel.stock)}</td>
+                                    <td className="px-4 py-3">{liters(fuel.minimum)}</td>
+                                    <td className="px-4 py-3"><Status>{status}</Status></td>
+                                </tr>
+                            );
+                        })}
+                        {!fuels.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="4">No inventory records for this branch.</td></tr>}
+                    </Table>
+                </Panel>
+            </EditModal>}
+        </>
+    );
+}
+
+function InventoryHistory({ data, root }) {
+    return (
+        <>
+            <div className="mb-6">
+                <p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Inventory ledger</p>
+                <h1 className="text-3xl font-extrabold text-slate-900">Inventory history</h1>
+                <p className="mt-1 text-sm text-slate-500">Review fuel deliveries and stock adjustments for the selected branch.</p>
+            </div>
+            <div className="grid gap-5">
+                <Deliveries data={data} historyOnly root={root} />
+                <Adjustments data={data} historyOnly root={root} />
+            </div>
         </>
     );
 }
@@ -444,6 +572,7 @@ function Inventory({ data }) {
 function Transactions({ data, isOwner }) {
     const [query, setQuery] = useState('');
     const filtered = useMemo(() => data.sales.filter((sale) => `${sale.receipt || `Sale #${sale.id}`} ${sale.fuel} ${sale.branch} ${sale.pump} ${sale.nozzle} ${sale.recorder}`.toLowerCase().includes(query.toLowerCase())), [data.sales, query]);
+    const filteredCreditSales = useMemo(() => (data.credit_sales ?? []).filter((sale) => `${sale.receipt || `Sale #${sale.id}`} ${sale.customer} ${sale.fuel} ${sale.branch} ${sale.pump} ${sale.nozzle} ${sale.tank} ${sale.recorder}`.toLowerCase().includes(query.toLowerCase())), [data.credit_sales, query]);
     const hasSearchQuery = query.trim().length > 0;
     const resultCount = hasSearchQuery
         ? `${filtered.length} matching ${filtered.length === 1 ? 'sale' : 'sales'} on this page`
@@ -462,46 +591,149 @@ function Transactions({ data, isOwner }) {
     return (
         <>
             <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Activity ledger</p><h1 className="text-3xl font-extrabold text-slate-900">Transactions</h1><p className="mt-1 text-sm text-slate-500">Imported transactions are marked read-only and cannot be changed or voided.</p></div>
-            <Panel allowOverflow pinFooter title="Sales activity" subtitle={`${resultCount} · ${data.pagination.sales.total} total`} action={<div className="flex flex-wrap items-center gap-3"><Input aria-label="Search sales on this page" onChange={(event) => setQuery(event.target.value)} placeholder="Search this page…" value={query} />{!isOwner && <a className="whitespace-nowrap text-xs font-bold text-rose-700 hover:text-rose-900" href={salesFilterUrl()}>{mySalesOnly ? 'Show all branch sales' : 'My sales'}</a>}</div>}>
-                <SalesTable sales={filtered} emptyMessage={hasSearchQuery ? 'No sales match your search on this page.' : undefined} />
-                <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage summary={paginationSummary} />
-            </Panel>
-        </>
-    );
-}
-
-function Sales({ data, root }) {
-    const activeNozzles = data.pumps.flatMap((pump) => pump.nozzles
-        .filter((nozzle) => pump.is_active && nozzle.is_active)
-        .map((nozzle) => ({ ...nozzle, branch_id: pump.branch_id, branch: pump.branch, pump: pump.label || pump.code })));
-    const branchId = root.dataset.activeBranchId;
-    const options = branchId ? activeNozzles.filter((nozzle) => String(nozzle.branch_id) === String(branchId)) : activeNozzles;
-    const pricesByBranchProduct = new Map(data.prices.map((price) => [`${price.branch_id}-${price.product_id}`, price.price_per_liter]));
-    return (
-        <>
-            <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Point of sale</p><h1 className="text-3xl font-extrabold text-slate-900">Record fuel sale</h1><p className="mt-1 text-sm text-slate-500">Sales deduct stock from the selected nozzle’s connected tank.</p></div>
-            <div className="grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
-                <Panel title="New sale" subtitle="Recorded against the current fuel price">
-                    <Form action="/sales" className="grid gap-4 p-5">
-                        <BranchField data={data} root={root} />
-                        <Field label="Pump nozzle"><Select name="fuel_nozzle_id" required><option value="">Choose a pump/nozzle</option>{options.map((nozzle) => <option key={nozzle.id} value={nozzle.id}>{nozzle.branch} · {nozzle.pump} · {nozzle.code} · {nozzle.fuel} ({money(pricesByBranchProduct.get(`${nozzle.branch_id}-${data.products.find((product) => product.name === nozzle.fuel)?.id}`))}/L)</option>)}</Select></Field>
-                        <Field label="Liters"><Input max="100000" min="0.001" name="liters" required step="0.001" type="number" /></Field>
-                        <Field label="Receipt number"><Input maxLength="100" name="receipt_number" placeholder="Enter receipt number (optional)" /></Field>
-                        <Field label="Payment method"><Select name="payment_method"><option value="">Not specified</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="other">Other</option></Select></Field>
-                        <Field label="Sale time"><Input defaultValue={localDateTime()} max={localDateTime()} name="sold_at" required type="datetime-local" /></Field>
-                        <ActionButton className="min-h-11 text-sm" type="submit">Record sale</ActionButton>
-                    </Form>
+            <div className="grid gap-5">
+                <Panel allowOverflow pinFooter title="Sales" subtitle={`${resultCount} · ${data.pagination.sales.total} total`} action={<div className="flex flex-wrap items-center gap-3"><Input aria-label="Search sales on this page" onChange={(event) => setQuery(event.target.value)} placeholder="Search this page…" value={query} />{!isOwner && <a className="whitespace-nowrap text-xs font-bold text-rose-700 hover:text-rose-900" href={salesFilterUrl()}>{mySalesOnly ? 'Show all branch sales' : 'My sales'}</a>}</div>}>
+                    <SalesTable sales={filtered} emptyMessage={hasSearchQuery ? 'No sales match your search on this page.' : undefined} />
+                    <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage summary={paginationSummary} />
                 </Panel>
-                <Panel allowOverflow pinFooter title="Recent sales" subtitle="Database records · imported sales are immutable">
-                    <SalesTable sales={data.sales} />
-                    <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage />
+                <Panel allowOverflow pinFooter title="Credit sales" subtitle={`${data.credit_sales?.length ?? 0} records on this page · ${data.pagination.credit_sales.total} total`}>
+                    <Table headers={['Customer', 'Fuel', 'Branch · pump/nozzle/tank', 'Date & time', 'Liters', 'Amount', 'Balance', 'Status']}>
+                        {filteredCreditSales.map((sale) => <tr key={sale.id}>
+                            <td className="px-4 py-3"><strong>{sale.customer}</strong>{sale.agreement_reference && <small className="mt-1 block text-xs text-slate-500">{sale.agreement_reference}</small>}</td>
+                            <td className="px-4 py-3">{sale.fuel}</td>
+                            <td className="px-4 py-3">{sale.branch} · {sale.pump} / {sale.nozzle} / {sale.tank}</td>
+                            <td className="whitespace-nowrap px-4 py-3">{dateTime(sale.sold_at)}</td>
+                            <td className="px-4 py-3">{liters(sale.liters)}</td>
+                            <td className="px-4 py-3 font-semibold">{money(sale.amount)}</td>
+                            <td className="px-4 py-3">{sale.balance === null ? '—' : money(sale.balance)}</td>
+                            <td className="px-4 py-3"><Status>{sale.status}</Status></td>
+                        </tr>)}
+                        {!filteredCreditSales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="8">{hasSearchQuery ? 'No credit sales match your search on this page.' : 'No credit sales recorded.'}</td></tr>}
+                    </Table>
+                    <PageNavigation editablePage pagination={data.pagination.credit_sales} parameter="credit_sales_page" showSinglePage />
                 </Panel>
             </div>
         </>
     );
 }
 
-function Deliveries({ data, root }) {
+function Sales({ data, root }) {
+    const [activeView, setActiveView] = useState('sale');
+    const [selectedPumpId, setSelectedPumpId] = useState('');
+    const [selectedNozzleId, setSelectedNozzleId] = useState('');
+    const [litersInput, setLitersInput] = useState('');
+    const [paymentMethod, setPaymentMethod] = useState('cash');
+    const [customers, setCustomers] = useState([]);
+    const [customersError, setCustomersError] = useState('');
+    const [saleError, setSaleError] = useState('');
+    const [saleNotice, setSaleNotice] = useState('');
+    const [savingCreditSale, setSavingCreditSale] = useState(false);
+    const branchId = root.dataset.activeBranchId;
+    const availablePumps = data.pumps.filter((pump) => pump.is_active
+        && (!branchId || String(pump.branch_id) === String(branchId)));
+    const pumpNozzles = data.pumps
+        .find((pump) => String(pump.id) === selectedPumpId)
+        ?.nozzles.filter((nozzle) => nozzle.is_active) ?? [];
+    const selectedNozzle = pumpNozzles.find((nozzle) => String(nozzle.id) === selectedNozzleId);
+    const selectedPump = availablePumps.find((pump) => String(pump.id) === selectedPumpId);
+    const activeCustomers = customers.filter((customer) => customer.is_active);
+    const pricePerLiter = selectedNozzle
+        ? data.prices.find((price) => price.branch_id === selectedPump?.branch_id && price.product_id === selectedNozzle.fuel_product_id)?.price_per_liter ?? null
+        : null;
+    const totalAmount = pricePerLiter === null ? null : Number(litersInput || 0) * pricePerLiter;
+
+    useEffect(() => {
+        let cancelled = false;
+        const customerUrl = new URL(root.dataset.creditCustomersUrl, window.location.origin);
+        customerUrl.searchParams.set('per_page', '100');
+        requestJson(customerUrl)
+            .then((response) => {
+                if (!cancelled) {
+                    setCustomers(response.data?.data ?? []);
+                    setCustomersError('');
+                }
+            })
+            .catch((error) => {
+                if (!cancelled) setCustomersError(error.message);
+            });
+        return () => { cancelled = true; };
+    }, [root]);
+
+    async function recordCreditSale(event) {
+        if (paymentMethod !== 'credit') return;
+        event.preventDefault();
+        setSavingCreditSale(true);
+        setSaleError('');
+        setSaleNotice('');
+        try {
+            const form = event.currentTarget;
+            const formData = new FormData(form);
+            formData.set('branch_id', branchId || '');
+            const result = await requestJson(root.dataset.creditAgreementsUrl, {
+                method: 'POST',
+                body: formData,
+            });
+            setSaleNotice(`Credit sale for ${result.data.customer.name} recorded: ${money(result.data.value_borrowed)}. Inventory stock was deducted.`);
+            form.reset();
+            setSelectedPumpId('');
+            setSelectedNozzleId('');
+            setLitersInput('');
+            setPaymentMethod('cash');
+        } catch (error) {
+            setSaleError(error.message);
+        } finally {
+            setSavingCreditSale(false);
+        }
+    }
+
+    return (
+        <>
+            <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Point of sale</p><h1 className="text-3xl font-extrabold text-slate-900">{activeView === 'sale' ? 'Record fuel sale' : 'Credit customers & payments'}</h1><p className="mt-1 text-sm text-slate-500">{activeView === 'sale' ? 'Select the pump and nozzle; the connected tank and price are filled automatically.' : 'Manage credit customers, installments, and payments for this branch.'}</p></div>
+                <div className="flex flex-wrap gap-2">
+                    {root.dataset.isOwner === 'true' && <button className="min-h-10 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50" onClick={() => setActiveView((view) => view === 'sale' ? 'credit-management' : 'sale')} type="button">{activeView === 'sale' ? 'Credit customers & payments' : 'Back to sale'}</button>}
+                    <a className="inline-flex min-h-10 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50" href="/transactions">View transactions</a>
+                </div>
+            </div>
+            {activeView === 'credit-management' ? <FuelCredit managementOnly root={root} /> : <>
+                {saleError && <p className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{saleError}</p>}
+                {saleNotice && <p className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800" role="status">{saleNotice}</p>}
+                <Panel title="New sale" subtitle="The current effective price is applied automatically">
+                    <Form action="/sales" className="grid gap-4 p-5 md:grid-cols-2" onSubmit={recordCreditSale}>
+                        <BranchField root={root} />
+                        <Field label="Pump"><Select name="pump_id" onChange={(event) => {
+                            setSelectedPumpId(event.target.value);
+                            const nextPump = availablePumps.find((pump) => String(pump.id) === event.target.value);
+                            const nextNozzles = nextPump?.nozzles.filter((nozzle) => nozzle.is_active) ?? [];
+                            setSelectedNozzleId(nextNozzles.length === 1 ? String(nextNozzles[0].id) : '');
+                        }} required value={selectedPumpId}><option value="">Choose pump</option>{availablePumps.map((pump) => <option key={pump.id} value={pump.id}>{pump.label || pump.code} · {pump.code}</option>)}</Select></Field>
+                        <Field label="Nozzle"><Select disabled={!selectedPumpId} name="fuel_nozzle_id" onChange={(event) => setSelectedNozzleId(event.target.value)} required value={selectedNozzleId}><option value="">{selectedPumpId ? 'Choose nozzle' : 'Choose pump first'}</option>{pumpNozzles.map((nozzle) => <option key={nozzle.id} value={nozzle.id}>{nozzle.code} · {nozzle.fuel}</option>)}</Select></Field>
+                        <Field label="Tank ID"><Input aria-label="Connected tank ID" readOnly value={selectedNozzle?.tank ?? ''} placeholder="Selected nozzle tank" /></Field>
+                        <Field label="Liters dispensed"><Input max="100000" min="0.001" name="liters" onChange={(event) => setLitersInput(event.target.value)} required step="0.001" type="number" value={litersInput} /></Field>
+                        <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 md:col-span-2">
+                            <div><p className="text-xs font-semibold text-slate-500">Price per liter</p><p className="mt-1 font-bold text-slate-900">{pricePerLiter === null ? 'Select nozzle' : `${money(pricePerLiter)} / L`}</p></div>
+                            <div><p className="text-xs font-semibold text-slate-500">Computed sale total</p><p className="mt-1 font-extrabold text-slate-900">{totalAmount === null ? '—' : money(totalAmount)}</p></div>
+                        </div>
+                        <Field label="Receipt number"><Input maxLength="100" name="receipt_number" placeholder="Optional" /></Field>
+                        <Field label="Payment method"><Select name="payment_method" onChange={(event) => setPaymentMethod(event.target.value)} value={paymentMethod}><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="other">Other</option><option value="credit">Credit</option></Select></Field>
+                        {paymentMethod === 'credit' && <>
+                            <Field label="Credit customer"><Select disabled={!activeCustomers.length} name="fuel_credit_customer_id" required><option value="">{activeCustomers.length ? 'Choose customer' : 'No active customers registered'}</option>{activeCustomers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</Select></Field>
+                            <Field label="Monthly payment"><div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-semibold text-slate-500">₱</span><Input className="pl-8" min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></div></Field>
+                            <Field label="First due date"><Input defaultValue={localDateTime().slice(0, 10)} min={localDateTime().slice(0, 10)} name="first_due_date" required type="date" /></Field>
+                            <Field label="Agreement document (optional)"><Input accept=".pdf,.jpg,.jpeg,.png" name="agreement" type="file" /></Field>
+                            {customersError && <p className="text-sm text-rose-700 md:col-span-2" role="alert">Could not load credit customers: {customersError}</p>}
+                            {!activeCustomers.length && !customersError && <p className="text-sm text-amber-700 md:col-span-2">Ask an owner to add an active credit customer using Credit customers &amp; payments.</p>}
+                        </>}
+                        <Field label="Sale time"><Input defaultValue={localDateTime()} max={localDateTime()} name="sold_at" required type="datetime-local" /></Field>
+                        <div className="flex items-end"><ActionButton className="min-h-11 w-full text-sm" disabled={savingCreditSale || (paymentMethod === 'credit' && !activeCustomers.length)} type="submit">{savingCreditSale ? 'Recording credit sale…' : paymentMethod === 'credit' ? 'Record credit sale' : 'Record sale'}</ActionButton></div>
+                    </Form>
+                </Panel>
+            </>}
+        </>
+    );
+}
+
+function Deliveries({ data, root, historyOnly = false }) {
     const [editingDeliveryId, setEditingDeliveryId] = useState(null);
     const [reversingDeliveryId, setReversingDeliveryId] = useState(null);
     const editingDelivery = data.deliveries.find((delivery) => delivery.id === editingDeliveryId);
@@ -509,18 +741,18 @@ function Deliveries({ data, root }) {
     const availableTanks = data.inventory.filter((tank) => tank.is_active && (!root.dataset.activeBranchId || String(tank.branch_id) === root.dataset.activeBranchId));
     return (
         <>
-            <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Stock-in</p><h1 className="text-3xl font-extrabold text-slate-900">Fuel deliveries</h1><p className="mt-1 text-sm text-slate-500">Pending deliveries can be edited or archived; approved volumes remain in the audit ledger.</p></div>
-            <div className="mb-5 grid gap-5 2xl:grid-cols-[.8fr_1.2fr]">
-                <Panel title="Record delivery" subtitle="Stock is added after approval">
+            {!historyOnly && <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Stock-in</p><h1 className="text-3xl font-extrabold text-slate-900">Fuel deliveries</h1><p className="mt-1 text-sm text-slate-500">Pending deliveries can be edited or archived; approved volumes remain in the audit ledger.</p></div>}
+            <div className={historyOnly ? '' : 'mb-5 grid gap-5 2xl:grid-cols-[.8fr_1.2fr]'}>
+                {!historyOnly && <Panel title="Record delivery" subtitle="Stock is added after approval">
                     <Form action="/deliveries" className="grid gap-4 p-5" encType="multipart/form-data">
-                        <BranchField data={data} root={root} />
+                        <BranchField root={root} />
                         <Field label="Receiving tank"><Select name="fuel_tank_id" required><option value="">Choose tank</option>{availableTanks.map((tank) => <option key={tank.id} value={tank.id}>{tank.branch} · {tank.code} · {tank.fuel}</option>)}</Select></Field>
                         <div className="grid gap-3 sm:grid-cols-2"><Field label="Delivered liters"><Input min="0.001" name="delivered_liters" required step="0.001" type="number" /></Field><Field label="Cost per liter"><Input min="0" name="cost_per_liter" required step="0.01" type="number" /></Field></div>
                         <div className="grid gap-3 sm:grid-cols-2"><Field label="Supplier"><Input maxLength="255" name="supplier_name" /></Field><Field label="Reference"><Input maxLength="100" name="delivery_reference" /></Field></div>
                         <Field label="Received at"><Input defaultValue={localDateTime()} max={localDateTime()} name="received_at" required type="datetime-local" /></Field>
                         <ActionButton className="min-h-11 text-sm" type="submit">Submit delivery</ActionButton>
                     </Form>
-                </Panel>
+                </Panel>}
                 <Panel pinFooter title="Delivery records" subtitle={`${data.deliveries.length} latest records`}>
                     <Table headers={['Branch · Tank', 'Supplier / reference', 'Received', 'Liters', 'Cost', 'Status / review reason', 'Actions']}>
                         {data.deliveries.map((delivery) => (
@@ -583,24 +815,24 @@ function Deliveries({ data, root }) {
     );
 }
 
-function Adjustments({ data, root }) {
+function Adjustments({ data, root, historyOnly = false }) {
     const [adjustmentDialog, setAdjustmentDialog] = useState(null);
     const activeAdjustment = data.adjustments.find((adjustment) => adjustment.id === adjustmentDialog?.id);
     const tanks = data.inventory.filter((tank) => tank.is_active && (!root.dataset.activeBranchId || String(tank.branch_id) === root.dataset.activeBranchId));
 
     return (
         <>
-            <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Variance control</p><h1 className="text-3xl font-extrabold text-slate-900">Stock adjustments</h1><p className="mt-1 text-sm text-slate-500">All posted stock changes remain auditable.</p></div>
-            <div className="mb-5 grid gap-5 xl:grid-cols-[.75fr_1.25fr]">
-                <Panel title="Request adjustment" subtitle="Positive adds stock; negative removes stock">
+            {!historyOnly && <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Variance control</p><h1 className="text-3xl font-extrabold text-slate-900">Stock adjustments</h1><p className="mt-1 text-sm text-slate-500">All posted stock changes remain auditable.</p></div>}
+            <div className={historyOnly ? '' : 'mb-5 grid gap-5 xl:grid-cols-[.75fr_1.25fr]'}>
+                {!historyOnly && <Panel title="Request adjustment" subtitle="Positive adds stock; negative removes stock">
                     <Form action="/adjustments" className="grid gap-4 p-5">
-                        <BranchField data={data} root={root} />
+                        <BranchField root={root} />
                         <Field label="Tank"><Select name="fuel_tank_id" required><option value="">Choose tank</option>{tanks.map((tank) => <option key={tank.id} value={tank.id}>{tank.branch} · {tank.code} · {tank.fuel} · {liters(tank.stock_liters)} on hand</option>)}</Select></Field>
                         <Field label="Quantity change (L)"><Input name="quantity_change_liters" required step="0.001" type="number" /></Field>
                         <Field label="Reason"><Input name="reason" required /></Field>
                         <ActionButton className="min-h-11 text-sm" type="submit">Submit for review</ActionButton>
                     </Form>
-                </Panel>
+                </Panel>}
                 <Panel allowOverflow pinFooter title="Adjustment history" subtitle={`${data.adjustments.length} latest records`}>
                     <Table headers={['Branch · Tank', 'Change', 'Reason', 'Requested by', 'Status', 'Actions']}>
                         {data.adjustments.map((adjustment) => <tr key={adjustment.id}>
@@ -771,7 +1003,7 @@ function Prices({ data, root }) {
                             }
                         }
                     }}>
-                        <BranchField data={data} root={root} />
+                        <BranchField root={root} />
                         <Field label="Fuel"><Select name="fuel_product_id" required>{activeProducts.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</Select></Field>
                         <Field label="Price per liter"><Input min="0.01" name="price_per_liter" required step="0.01" type="number" /></Field>
                         <Field label="Effective from"><Input defaultValue={localDateTime()} name="effective_from" onChange={() => { effectiveFromChanged.current = true; }} required type="datetime-local" /></Field>
@@ -792,19 +1024,28 @@ function Reports({ data, root }) {
     const [reportType, setReportType] = useState('liters');
     const [fuelProductId, setFuelProductId] = useState('all');
     const [selectedMonth, setSelectedMonth] = useState(initialMonth);
+    const [rangeStartMonth, setRangeStartMonth] = useState(initialMonth);
+    const [rangeEndMonth, setRangeEndMonth] = useState(initialMonth);
     const [monthOptions, setMonthOptions] = useState([{ value: initialMonth, label: initialMonthLabel }]);
     const [monthsError, setMonthsError] = useState('');
     const [report, setReport] = useState(null);
     const [error, setError] = useState('');
     const [hoveredPoint, setHoveredPoint] = useState(null);
-    const [exportMenuOpen, setExportMenuOpen] = useState(false);
-    const exportMenuRef = useRef(null);
+    const [reportDialogOpen, setReportDialogOpen] = useState(false);
+    const [exportFormat, setExportFormat] = useState('xlsx');
 
+    const isCustomRange = selectedMonth === 'custom';
     const [fromDate, toDate] = useMemo(() => {
-        const [year, month] = selectedMonth.split('-').map(Number);
-        const lastDay = new Date(year, month, 0).getDate();
-        return [`${selectedMonth}-01`, `${selectedMonth}-${String(lastDay).padStart(2, '0')}`];
-    }, [selectedMonth]);
+        const fromMonth = isCustomRange ? rangeStartMonth : selectedMonth;
+        const toMonth = isCustomRange ? rangeEndMonth : selectedMonth;
+        const [fromYear, fromMonthNumber] = fromMonth.split('-').map(Number);
+        const [toYear, toMonthNumber] = toMonth.split('-').map(Number);
+        const lastDay = new Date(toYear, toMonthNumber, 0).getDate();
+        return [
+            `${fromMonth}-01`,
+            `${toMonth}-${String(lastDay).padStart(2, '0')}`,
+        ];
+    }, [isCustomRange, rangeEndMonth, rangeStartMonth, selectedMonth]);
 
     useEffect(() => {
         let cancelled = false;
@@ -816,7 +1057,13 @@ function Reports({ data, root }) {
                     ? response.data
                     : [{ value: initialMonth, label: initialMonthLabel }];
                 setMonthOptions(availableMonths);
-                setSelectedMonth((current) => availableMonths.some((month) => month.value === current)
+                setSelectedMonth((current) => current === 'custom' || availableMonths.some((month) => month.value === current)
+                    ? current
+                    : availableMonths[0].value);
+                setRangeStartMonth((current) => availableMonths.some((month) => month.value === current)
+                    ? current
+                    : availableMonths[0].value);
+                setRangeEndMonth((current) => availableMonths.some((month) => month.value === current)
                     ? current
                     : availableMonths[0].value);
                 setMonthsError('');
@@ -846,24 +1093,6 @@ function Reports({ data, root }) {
             });
         return () => { cancelled = true; };
     }, [fromDate, root, toDate]);
-
-    useEffect(() => {
-        if (!exportMenuOpen) return undefined;
-
-        const closeOnOutsideClick = (event) => {
-            if (!exportMenuRef.current?.contains(event.target)) setExportMenuOpen(false);
-        };
-        const closeOnEscape = (event) => {
-            if (event.key === 'Escape') setExportMenuOpen(false);
-        };
-
-        document.addEventListener('pointerdown', closeOnOutsideClick);
-        document.addEventListener('keydown', closeOnEscape);
-        return () => {
-            document.removeEventListener('pointerdown', closeOnOutsideClick);
-            document.removeEventListener('keydown', closeOnEscape);
-        };
-    }, [exportMenuOpen]);
 
     const sales = report?.sales;
     const isOwner = root.dataset.isOwner === 'true';
@@ -924,36 +1153,76 @@ function Reports({ data, root }) {
     };
     const generateReport = (event) => {
         event.preventDefault();
-        downloadReport('xlsx');
+        setReportDialogOpen(false);
+        downloadReport(exportFormat);
     };
 
     return (
         <>
             <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Operations report</p><h1 className="text-3xl font-extrabold text-slate-900">Sales Reports</h1><p className="mt-1 text-sm text-slate-500">Generate and view fuel sales reports for the selected branch.</p></div>
-            <form aria-label="Sales report filters" className="report-filters mb-5 grid items-end gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={generateReport}>
-                <Field label="Report type"><Select onChange={(event) => setReportType(event.target.value)} value={reportType}><option value="liters">Sales volume (liters)</option><option value="revenue">Sales revenue (₱)</option></Select></Field>
-                <Field label="Fuel type"><Select onChange={(event) => setFuelProductId(event.target.value)} value={fuelProductId}><option value="all">All fuel types</option>{fuelProducts.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</Select></Field>
-                <Field label="Sales month"><Select onChange={(event) => setSelectedMonth(event.target.value)} value={selectedMonth}>{monthOptions.map((month) => <option key={month.value} value={month.value}>{month.label}</option>)}</Select></Field>
-                <div className="relative flex min-h-10 md:col-span-2 xl:col-span-1" ref={exportMenuRef}>
-                    <ActionButton aria-label="Generate monthly report and download formatted Excel workbook" className="min-h-10 flex-1 !rounded-r-none" type="submit">
-                        <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v4h14v-4" /></svg>
-                        Generate report
-                    </ActionButton>
-                    <button aria-expanded={exportMenuOpen} aria-haspopup="menu" aria-label="Choose report download format" className="grid min-h-10 w-10 shrink-0 place-items-center rounded-r-xl border-l border-white/30 bg-rose-900 text-white transition hover:bg-rose-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-800" onClick={() => setExportMenuOpen((open) => !open)} type="button">
-                        <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
-                    </button>
-                    {exportMenuOpen && <div className="absolute right-0 top-full z-30 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl" role="menu">
-                        <button className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50" onClick={() => { setExportMenuOpen(false); downloadReport('csv'); }} role="menuitem" type="button">
-                            Editable CSV <span className="block text-xs font-normal text-slate-500">Keeps the editable CSV download</span>
-                        </button>
-                        <button className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50" onClick={() => { setExportMenuOpen(false); downloadReport('xlsx'); }} role="menuitem" type="button">
-                            Editable Excel workbook <span className="block text-xs font-normal text-slate-500">Centered text and roomier columns</span>
-                        </button>
-                    </div>}
+            <section aria-label="Sales report generation" className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div>
+                    <h2 className="font-bold text-slate-900">Report options</h2>
+                    <p className="mt-1 text-sm text-slate-500">Customize report style, fuel type, and monthly or custom date range.</p>
                 </div>
-            </form>
+                <ActionButton className="min-h-10" onClick={() => setReportDialogOpen(true)} type="button">
+                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v4h14v-4" /></svg>
+                    Generate report
+                </ActionButton>
+            </section>
+            {reportDialogOpen && <EditModal onClose={() => setReportDialogOpen(false)} title="Customize sales report">
+                <form aria-label="Sales report filters" className="grid gap-4 sm:grid-cols-2" onSubmit={generateReport}>
+                    <Field label="Report style"><Select onChange={(event) => setReportType(event.target.value)} value={reportType}><option value="liters">Sales volume (liters)</option><option value="revenue">Sales revenue (₱)</option></Select></Field>
+                    <Field label="Fuel type"><Select onChange={(event) => setFuelProductId(event.target.value)} value={fuelProductId}><option value="all">All fuel types</option>{fuelProducts.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</Select></Field>
+                    <Field label="Sales month"><Select onChange={(event) => {
+                        const value = event.target.value;
+                        setSelectedMonth(value);
+                        if (value !== 'custom') {
+                            setRangeStartMonth(value);
+                            setRangeEndMonth(value);
+                        }
+                    }} value={selectedMonth}>
+                        {monthOptions.map((month) => <option key={month.value} value={month.value}>{month.label}</option>)}
+                        <option value="custom">Custom range…</option>
+                    </Select></Field>
+                    {isCustomRange && <>
+                        <Field label="From month"><Select onChange={(event) => {
+                            const value = event.target.value;
+                            setRangeStartMonth(value);
+                            if (value > rangeEndMonth) setRangeEndMonth(value);
+                        }} value={rangeStartMonth}>{monthOptions.map((month) => <option key={month.value} value={month.value}>{month.label}</option>)}</Select></Field>
+                        <Field label="To month"><Select onChange={(event) => {
+                            const value = event.target.value;
+                            setRangeEndMonth(value);
+                            if (value < rangeStartMonth) setRangeStartMonth(value);
+                        }} value={rangeEndMonth}>{monthOptions.map((month) => <option key={month.value} value={month.value}>{month.label}</option>)}</Select></Field>
+                    </>}
+                    <fieldset className="sm:col-span-2">
+                        <legend className="mb-2 text-sm font-semibold text-slate-700">File format</legend>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            {[
+                                ['csv', 'Editable CSV', 'A plain spreadsheet-compatible file'],
+                                ['xlsx', 'Excel workbook', 'Formatted workbook with roomier columns'],
+                            ].map(([format, label, description]) => <label
+                                className={`cursor-pointer rounded-xl border p-3 text-left transition ${exportFormat === format ? 'border-rose-500 bg-rose-50 ring-2 ring-rose-100' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+                                key={format}
+                            >
+                                <input checked={exportFormat === format} className="sr-only" name="export_format" onChange={() => setExportFormat(format)} type="radio" value={format} />
+                                <span className="block text-sm font-bold text-slate-900">{label}</span>
+                                <span className="mt-1 block text-xs text-slate-500">{description}</span>
+                            </label>)}
+                        </div>
+                    </fieldset>
+                    <div className="flex justify-end gap-2 sm:col-span-2">
+                        <button className="min-h-10 rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50" onClick={() => setReportDialogOpen(false)} type="button">Cancel</button>
+                        <ActionButton className="min-h-10" type="submit">Generate report</ActionButton>
+                    </div>
+                </form>
+            </EditModal>}
             {monthsError && <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800" role="status">Could not load sales months: {monthsError}</div>}
-            {error && <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">Could not load sales statistics: {error}</div>}
+            {error && <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">Could not load sales             git add app\Controllers\FuelCreditController.php app\Controllers\FuelOperationController.php app\Controllers\ReportController.php app\Controllers\SetupController.php app\Controllers\WorkspaceController.php resources\js\react\App.jsx resources\js\react\pages\FuelCredit.jsx resources\js\react\pages\WorkspacePages.jsx resources\views\setup\index.blade.php resources\views\operations\inventory-history.blade.php routes\web.php tests\Feature\CreditAndSalesImportTest.php tests\Feature\FuelOperationsTest.php
+            git commit -m "Update fuel sales and credit workflows" -m "lance-pogi" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+            git push station HEAD:mainstics: {error}</div>}
             <div className="report-layout grid min-w-0 items-start gap-4">
                 <Panel title="Sales Summary" subtitle={`${dateLabel(fromDate)} – ${dateLabel(toDate)} · ${metricLabel.toLowerCase()}`}>
                     <div aria-label={`Daily ${metricLabel.toLowerCase()} by fuel type`} className="relative overflow-x-auto px-3 pb-3 pt-5 sm:px-5" ref={chartContainerRef} role="img">
@@ -1021,7 +1290,7 @@ function Users({ data, root }) {
             <div className="mb-5">
                 <Panel title="Add staff member">
                     <Form action="/users" className="grid gap-3 p-5 md:grid-cols-3">
-                        <BranchField data={data} root={root} />
+                        <BranchField root={root} />
                         <Field label="Name"><Input maxLength="255" name="name" required /></Field>
                         <Field label="Email"><Input name="email" required type="email" /></Field>
                         <input name="role" type="hidden" value="staff" />
@@ -1104,7 +1373,8 @@ function Settings({ theme, onThemeChange }) {
 export default function WorkspacePage({ page, data, root, userName, theme, onThemeChange }) {
     switch (page) {
         case 'dashboard': return <Dashboard data={data} userName={userName} />;
-        case 'inventory': return <Inventory data={data} isOwner={root.dataset.isOwner === 'true'} />;
+        case 'inventory': return <Inventory data={data} isOwner={root.dataset.isOwner === 'true'} root={root} />;
+        case 'inventory-history': return <InventoryHistory data={data} root={root} />;
         case 'sales': return <Sales data={data} root={root} />;
         case 'transactions': return <Transactions data={data} isOwner={root.dataset.isOwner === 'true'} />;
         case 'deliveries': return <Deliveries data={data} root={root} />;
