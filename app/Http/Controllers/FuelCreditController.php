@@ -352,6 +352,7 @@ class FuelCreditController extends Controller
             ->with([
                 'customer',
                 'fuelProduct',
+                'sale',
                 'nextPendingInstallment',
                 'installments' => fn (HasMany $query) => $query->orderBy('due_date')->orderBy('installment_number'),
                 'payments.recorder',
@@ -546,6 +547,7 @@ class FuelCreditController extends Controller
         $agreement->load([
             'customer',
             'fuelProduct',
+            'sale',
             'nextPendingInstallment',
             'installments' => fn (HasMany $query) => $query->orderBy('due_date')->orderBy('installment_number'),
         ]);
@@ -870,6 +872,7 @@ class FuelCreditController extends Controller
             'agreement_reference' => $agreement->agreement_reference,
             'agreement_document_available' => $agreement->agreement_file_path !== null,
             'created_at' => $agreement->created_at,
+            'cancellation_reason' => $agreement->sale?->void_reason,
             'can_cancel' => $agreement->status === 'active' && $paidCents === 0,
             'payments' => $agreement->relationLoaded('payments')
                 ? $agreement->payments->map(fn (FuelCreditPayment $payment): array => [

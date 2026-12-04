@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\UserRole;
+use App\Models\AuditLog;
 use App\Models\Branch;
 use App\Models\FuelDelivery;
 use App\Models\FuelNozzle;
@@ -38,7 +39,9 @@ class WorkspaceController extends Controller
         $pageSize = $request->validate([
             'per_page' => ['nullable', 'integer', 'between:1,100'],
             'my_sales' => ['nullable', 'boolean'],
+            'review_tank_id' => ['nullable', 'integer'],
         ])['per_page'] ?? 25;
+        $reviewTankId = $request->integer('review_tank_id') ?: null;
 
         $tanks = FuelTank::query()
             ->whereIn('branch_id', $branchIds)
@@ -46,6 +49,21 @@ class WorkspaceController extends Controller
             ->orderBy('branch_id')
             ->orderBy('code')
             ->get();
+        if ($reviewTankId !== null && ! $tanks->contains('id', $reviewTankId)) {
+            abort(404);
+        }
+        $pendingDeliveryCounts = FuelDelivery::query()
+            ->whereIn('branch_id', $branchIds)
+            ->where('status', 'pending')
+            ->selectRaw('fuel_tank_id, COUNT(*) as total')
+            ->groupBy('fuel_tank_id')
+            ->pluck('total', 'fuel_tank_id');
+        $pendingAdjustmentCounts = StockAdjustment::query()
+            ->whereIn('branch_id', $branchIds)
+            ->where('status', 'pending')
+            ->selectRaw('fuel_tank_id, COUNT(*) as total')
+            ->groupBy('fuel_tank_id')
+            ->pluck('total', 'fuel_tank_id');
         $stockByTank = InventoryMovement::query()
             ->whereIn('branch_id', $branchIds)
             ->selectRaw('fuel_tank_id, SUM(signed_quantity_liters) as stock_liters')
@@ -68,14 +86,35 @@ class WorkspaceController extends Controller
             ->latest('sold_at')
             ->orderByDesc('id')
             ->paginate($pageSize, ['*'], 'credit_sales_page');
+        $saleIds = $sales->getCollection()->pluck('id')
+            ->merge($creditSales->getCollection()->pluck('id'))
+            ->unique()
+            ->values();
+        $correctionReasons = AuditLog::query()
+            ->whereIn('branch_id', $branchIds)
+            ->where('subject_type', FuelSale::class)
+            ->where('action', 'fuel-sale.edited')
+            ->whereIn('subject_id', $saleIds)
+            ->orderByDesc('id')
+            ->get(['subject_id', 'after'])
+            ->unique('subject_id')
+            ->mapWithKeys(fn (AuditLog $log): array => [$log->subject_id => data_get($log->after, 'reason')]);
         $deliveries = FuelDelivery::query()
             ->whereIn('branch_id', $branchIds)
+            ->when($reviewTankId !== null, fn ($query) => $query
+                ->where('fuel_tank_id', $reviewTankId)
+                ->where('status', 'pending'))
             ->with(['branch', 'tank.fuelProduct', 'recorder', 'reviewer'])
+            ->when($reviewTankId === null, fn ($query) => $query->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END"))
             ->latest('received_at')
             ->paginate($pageSize, ['*'], 'deliveries_page');
         $adjustments = StockAdjustment::query()
             ->whereIn('branch_id', $branchIds)
+            ->when($reviewTankId !== null, fn ($query) => $query
+                ->where('fuel_tank_id', $reviewTankId)
+                ->where('status', 'pending'))
             ->with(['branch', 'tank.fuelProduct', 'requester', 'reviewer'])
+            ->when($reviewTankId === null, fn ($query) => $query->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END"))
             ->latest()
             ->paginate($pageSize, ['*'], 'adjustments_page');
 
@@ -183,6 +222,8 @@ class WorkspaceController extends Controller
                 'low_stock_threshold_liters' => $tank->low_stock_threshold_liters === null
                     ? null
                     : (float) $tank->low_stock_threshold_liters,
+                'pending_delivery_count' => (int) ($pendingDeliveryCounts[$tank->id] ?? 0),
+                'pending_adjustment_count' => (int) ($pendingAdjustmentCounts[$tank->id] ?? 0),
                 'nozzle_count' => $tank->nozzles->count(),
                 'is_active' => $tank->is_active,
             ])->values(),
@@ -199,13 +240,15 @@ class WorkspaceController extends Controller
                 'price_per_liter' => (float) $sale->price_per_liter,
                 'amount' => (float) $sale->total_amount,
                 'status' => $sale->status,
+                'void_reason' => $sale->void_reason,
+                'correction_reason' => $correctionReasons->get($sale->id),
                 'payment_method' => $sale->payment_method,
                 'recorder' => $sale->recorder->name,
                 'is_imported' => $sale->sales_import_batch_id !== null,
                 'can_edit' => $user->isOwner() && $sale->sales_import_batch_id === null && $sale->status === 'completed',
                 'can_void' => $user->isOwner() && $sale->sales_import_batch_id === null && $sale->status === 'completed',
             ])->values(),
-            'credit_sales' => $creditSales->getCollection()->map(function (FuelSale $sale): array {
+            'credit_sales' => $creditSales->getCollection()->map(function (FuelSale $sale) use ($correctionReasons): array {
                 $agreement = $sale->creditAgreement;
                 $paid = (float) ($agreement?->payments->where('status', 'posted')->sum('amount') ?? 0);
 
@@ -223,6 +266,8 @@ class WorkspaceController extends Controller
                     'price_per_liter' => (float) $sale->price_per_liter,
                     'amount' => (float) $sale->total_amount,
                     'status' => $sale->status,
+                    'void_reason' => $sale->void_reason,
+                    'correction_reason' => $correctionReasons->get($sale->id),
                     'recorder' => $sale->recorder->name,
                     'customer' => $agreement?->customer?->name ?? 'Credit customer',
                     'agreement_reference' => $agreement?->agreement_reference,
@@ -259,6 +304,7 @@ class WorkspaceController extends Controller
                 'reason' => $adjustment->reason,
                 'status' => $adjustment->status,
                 'requester' => $adjustment->requester->name,
+                'requested_at' => $adjustment->created_at?->toIso8601String(),
                 'review_notes' => $adjustment->review_notes,
                 'can_edit' => $user->isOwner() && $adjustment->status === 'pending',
                 'can_reverse' => $user->isOwner() && $adjustment->status === 'approved',

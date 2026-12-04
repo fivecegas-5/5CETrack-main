@@ -634,7 +634,7 @@ class FuelOperationController extends Controller
             'liters' => ['required', 'numeric', 'gt:0', 'max:100000'],
             'receipt_number' => ['nullable', 'string', 'max:100'],
             'payment_method' => ['nullable', Rule::in(['cash', 'card', 'ewallet', 'other'])],
-            'edit_reason' => ['required', 'string', 'max:2000'],
+            'reason' => ['required', 'string', 'max:2000'],
         ]);
 
         DB::transaction(function () use ($request, $sale, $data): void {
@@ -700,7 +700,7 @@ class FuelOperationController extends Controller
             $this->audit($request, 'fuel-sale.edited', $lockedSale, $before, [
                 ...$lockedSale->getAttributes(),
                 'stock_change_liters' => number_format($stockChangeMilli / 1000, 3, '.', ''),
-                'reason' => $data['edit_reason'],
+                'reason' => $data['reason'],
             ]);
         });
 
@@ -715,7 +715,7 @@ class FuelOperationController extends Controller
             403,
             'Only a branch owner can void this sale.',
         );
-        $data = $request->validate(['void_reason' => ['required', 'string', 'max:2000']]);
+        $data = $request->validate(['reason' => ['required', 'string', 'max:2000']]);
 
         DB::transaction(function () use ($request, $sale, $data): void {
             $lockedSale = FuelSale::query()->whereKey($sale->id)->lockForUpdate()->firstOrFail();
@@ -746,7 +746,7 @@ class FuelOperationController extends Controller
                 'status' => 'voided',
                 'voided_by' => $request->user()->id,
                 'voided_at' => now(),
-                'void_reason' => $data['void_reason'],
+                'void_reason' => $data['reason'],
             ]);
             $this->audit($request, 'fuel-sale.voided', $lockedSale, $before, $lockedSale->getAttributes());
         });

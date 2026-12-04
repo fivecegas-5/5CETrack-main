@@ -18,9 +18,12 @@ use App\Models\User;
 use App\Services\InventoryLedger;
 use Database\Seeders\FuelProductSeeder;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Session\TokenMismatchException;
 use Tests\TestCase;
 
 class FuelOperationsTest extends TestCase
@@ -50,6 +53,23 @@ class FuelOperationsTest extends TestCase
         $this->assertAuthenticatedAs($user);
         $this->post('/logout')->assertRedirect(route('login'));
         $this->assertGuest();
+    }
+
+    public function test_expired_logout_session_redirects_to_sign_in_without_changing_csrf_protection(): void
+    {
+        $response = app(ExceptionHandler::class)->render(
+            Request::create('/logout', 'POST'),
+            new TokenMismatchException(),
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(route('login'), $response->headers->get('Location'));
+
+        $unrelatedResponse = app(ExceptionHandler::class)->render(
+            Request::create('/users', 'POST'),
+            new TokenMismatchException(),
+        );
+        $this->assertSame(419, $unrelatedResponse->getStatusCode());
     }
 
     public function test_owner_can_request_and_complete_a_password_reset(): void
@@ -127,12 +147,12 @@ class FuelOperationsTest extends TestCase
             'role' => 'staff',
             'branch_id' => $manaoag->id,
             'password' => 'strong-password',
-            'password_confirmation' => 'strong-password',
         ])->assertRedirect(route('users.index'));
 
         $created = User::where('email', 'attendant@example.test')->firstOrFail();
         $this->assertSame($manaoag->id, $created->branch_id);
         $this->assertSame(UserRole::Staff, $created->role);
+        $this->assertTrue(Hash::check('strong-password', $created->password));
 
         $this->actingAs($manager)->post('/users', [
             'name' => 'Extra Manager',
@@ -903,7 +923,116 @@ class FuelOperationsTest extends TestCase
             ->assertJsonPath('pagination.adjustments.current_page', 2);
     }
 
-    public function test_owner_can_open_inventory_history_screen(): void
+    public function test_workspace_shows_pending_stock_reviews_before_completed_history(): void
+    {
+        [$branch] = $this->branches();
+        $owner = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        [$tank] = $this->stationEquipment($branch);
+        $older = now()->subDays(10);
+        $newer = now()->subDay();
+
+        $pendingDelivery = FuelDelivery::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'delivered_liters' => 10,
+            'cost_per_liter' => 50,
+            'total_cost' => 500,
+            'received_at' => $older,
+            'recorded_by' => $owner->id,
+        ]);
+        FuelDelivery::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'delivered_liters' => 10,
+            'cost_per_liter' => 50,
+            'total_cost' => 500,
+            'received_at' => $newer,
+            'recorded_by' => $owner->id,
+            'status' => 'approved',
+        ]);
+        $pendingAdjustment = StockAdjustment::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'quantity_change_liters' => 1,
+            'reason' => 'Pending count review',
+            'requested_by' => $owner->id,
+        ]);
+        $completedAdjustment = StockAdjustment::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'quantity_change_liters' => 1,
+            'reason' => 'Completed count review',
+            'requested_by' => $owner->id,
+            'status' => 'approved',
+        ]);
+        $pendingAdjustment->forceFill(['created_at' => $older, 'updated_at' => $older])->saveQuietly();
+        $completedAdjustment->forceFill(['created_at' => $newer, 'updated_at' => $newer])->saveQuietly();
+
+        $this->actingAs($owner)->getJson(route('api.workspace', ['per_page' => 1]))
+            ->assertOk()
+            ->assertJsonPath('deliveries.0.id', $pendingDelivery->id)
+            ->assertJsonPath('adjustments.0.id', $pendingAdjustment->id);
+    }
+
+    public function test_workspace_returns_pending_approvals_scoped_to_the_selected_tank(): void
+    {
+        [$branch] = $this->branches();
+        $owner = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        [$tank] = $this->stationEquipment($branch);
+        $otherTank = FuelTank::create([
+            'branch_id' => $branch->id,
+            'fuel_product_id' => $tank->fuel_product_id,
+            'code' => 'T-OTHER',
+            'capacity_liters' => 5000,
+        ]);
+        $pendingDelivery = FuelDelivery::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'delivered_liters' => 10,
+            'cost_per_liter' => 50,
+            'total_cost' => 500,
+            'received_at' => now(),
+            'recorded_by' => $owner->id,
+        ]);
+        FuelDelivery::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $otherTank->id,
+            'delivered_liters' => 20,
+            'cost_per_liter' => 50,
+            'total_cost' => 1000,
+            'received_at' => now(),
+            'recorded_by' => $owner->id,
+        ]);
+        $pendingAdjustment = StockAdjustment::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'quantity_change_liters' => -2,
+            'reason' => 'Tank count',
+            'requested_by' => $owner->id,
+        ]);
+        StockAdjustment::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $otherTank->id,
+            'quantity_change_liters' => 3,
+            'reason' => 'Other tank count',
+            'requested_by' => $owner->id,
+        ]);
+
+        $this->actingAs($owner)->getJson(route('api.workspace', [
+            'per_page' => 10,
+            'review_tank_id' => $tank->id,
+        ]))->assertOk()
+            ->assertJsonCount(1, 'deliveries')
+            ->assertJsonCount(1, 'adjustments')
+            ->assertJsonPath('deliveries.0.id', $pendingDelivery->id)
+            ->assertJsonPath('adjustments.0.id', $pendingAdjustment->id)
+            ->assertJsonPath('pagination.deliveries.total', 1)
+            ->assertJsonPath('pagination.adjustments.total', 1)
+            ->assertJsonPath('inventory.0.pending_delivery_count', 1)
+            ->assertJsonPath('inventory.0.pending_adjustment_count', 1);
+    }
+
+    public function test_owner_can_open_read_only_inventory_history_screen(): void
     {
         [$branch] = $this->branches();
         $owner = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
@@ -981,6 +1110,24 @@ class FuelOperationsTest extends TestCase
             'subject_id' => $tank->id,
         ]);
 
+        $tankWithOpeningStock = FuelTank::create([
+            'branch_id' => $branch->id,
+            'fuel_product_id' => $product->id,
+            'code' => 'OPENING-STOCK-TANK',
+            'capacity_liters' => 10000,
+        ]);
+        $tankWithOpeningStock->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tankWithOpeningStock->id,
+            'movement_type' => 'opening_balance',
+            'signed_quantity_liters' => 100,
+            'recorded_by' => $manager->id,
+            'occurred_at' => now(),
+        ]);
+        $this->delete(route('setup.tanks.destroy', $tankWithOpeningStock))->assertRedirect();
+        $this->assertDatabaseMissing('fuel_tanks', ['id' => $tankWithOpeningStock->id]);
+        $this->assertDatabaseMissing('inventory_movements', ['fuel_tank_id' => $tankWithOpeningStock->id]);
+
         $tankWithHistory = FuelTank::create([
             'branch_id' => $branch->id,
             'fuel_product_id' => $product->id,
@@ -995,7 +1142,14 @@ class FuelOperationsTest extends TestCase
             'recorded_by' => $manager->id,
             'occurred_at' => now(),
         ]);
-
+        $tankWithHistory->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tankWithHistory->id,
+            'movement_type' => 'sale',
+            'signed_quantity_liters' => -100,
+            'recorded_by' => $manager->id,
+            'occurred_at' => now(),
+        ]);
         $this->delete(route('setup.tanks.destroy', $tankWithHistory))
             ->assertSessionHasErrors('tank');
         $this->assertDatabaseHas('fuel_tanks', ['id' => $tankWithHistory->id]);
@@ -1631,10 +1785,17 @@ class FuelOperationsTest extends TestCase
         ])->assertRedirect();
         $sale = FuelSale::where('receipt_number', 'VOID-001')->firstOrFail();
 
-        $this->actingAs($manager)->post(route('sales.void', $sale), [
-            'void_reason' => 'Duplicate recording; verified against receipt.',
+        $reason = 'Duplicate recording; verified against receipt.';
+        $this->actingAs($manager)->post(route('sales.void', $sale))
+            ->assertSessionHasErrors('reason');
+        $this->post(route('sales.void', $sale), [
+            'reason' => $reason,
         ])->assertRedirect();
         $this->assertSame('voided', $sale->fresh()->status);
+        $this->assertSame($reason, $sale->fresh()->void_reason);
+        $this->getJson(route('api.workspace', ['per_page' => 10]))
+            ->assertOk()
+            ->assertJsonPath('sales.0.void_reason', $reason);
         $this->assertSame(100.0, (float) $tank->movements()->sum('signed_quantity_liters'));
         $this->assertDatabaseHas('inventory_movements', [
             'source_type' => FuelSale::class,
@@ -1649,7 +1810,7 @@ class FuelOperationsTest extends TestCase
             'subject_id' => $sale->id,
         ]);
         $this->actingAs($manager)->post(route('sales.void', $sale), [
-            'void_reason' => 'Attempt duplicate void.',
+            'reason' => 'Attempt duplicate void.',
         ])->assertStatus(409);
         $this->assertSame(0, FuelSale::where('status', 'completed')->count());
         $this->actingAs($manager)->getJson(route('api.reports.summary', [
@@ -1695,7 +1856,7 @@ class FuelOperationsTest extends TestCase
             'liters' => 8,
             'receipt_number' => 'EDIT-002',
             'payment_method' => 'cash',
-            'edit_reason' => 'Corrected from the signed POS receipt.',
+            'reason' => 'Corrected from the signed POS receipt.',
         ])->assertRedirect();
 
         $this->assertSame('8.000', $sale->fresh()->liters);
@@ -1710,6 +1871,9 @@ class FuelOperationsTest extends TestCase
             'action' => 'fuel-sale.edited',
             'subject_id' => $sale->id,
         ]);
+        $this->getJson(route('api.workspace', ['per_page' => 10]))
+            ->assertOk()
+            ->assertJsonPath('sales.0.correction_reason', 'Corrected from the signed POS receipt.');
         $this->actingAs($manager)->getJson(route('api.reports.summary', [
             'from' => today()->toDateString(),
             'to' => today()->toDateString(),
@@ -1763,9 +1927,11 @@ class FuelOperationsTest extends TestCase
             'email' => 'updated-staff@example.test',
             'role' => 'staff',
             'branch_id' => $branch->id,
+            'password' => 'generated-reset-password',
         ])->assertRedirect(route('users.index'));
         $this->assertSame('Updated Staff', $staff->fresh()->name);
         $this->assertSame('updated-staff@example.test', $staff->fresh()->email);
+        $this->assertTrue(Hash::check('generated-reset-password', $staff->fresh()->password));
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'user.updated',
             'subject_type' => User::class,

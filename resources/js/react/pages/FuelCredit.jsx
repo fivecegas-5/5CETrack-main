@@ -261,6 +261,10 @@ export function FuelCredit({ root, managementOnly = false }) {
                                 <div><h3 className="font-bold text-slate-900">{agreement.customer.name} · {agreement.fuel}</h3><p className="mt-1 text-xs text-slate-500">{agreement.agreement_reference || `Agreement #${agreement.id}`} · {agreement.liters} L · {agreement.status}</p></div>
                                 <div className="text-right"><p className="font-extrabold text-slate-900">{money(agreement.balance)} due</p><p className="text-xs text-slate-500">Borrowed {money(agreement.value_borrowed)}</p></div>
                             </div>
+                            {agreement.cancellation_reason && <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
+                                <p className="text-xs font-semibold text-slate-500">Cancellation reason</p>
+                                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{agreement.cancellation_reason}</p>
+                            </div>}
                             {agreement.status === 'active' && <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_auto]">
                                 <form className="grid gap-3 sm:grid-cols-4" onSubmit={(event) => recordPayment(event, agreement.id)}>
                                     <Field label="Payment amount"><Input min="0.01" max={agreement.balance} name="amount" required step="0.01" type="number" /></Field>
@@ -279,7 +283,11 @@ export function FuelCredit({ root, managementOnly = false }) {
                                             <span className="font-bold text-slate-900">{money(payment.amount)} · {payment.payment_method || 'Unspecified'}</span>
                                             <span className={payment.status === 'posted' ? 'font-bold text-emerald-700' : 'font-bold text-slate-500'}>{payment.status}</span>
                                         </div>
-                                        <p className="mt-1 text-xs text-slate-500">{payment.paid_at ? new Date(payment.paid_at).toLocaleString() : 'Date unavailable'}{payment.reference ? ` · Ref: ${payment.reference}` : ''}{payment.void_reason ? ` · Reversal: ${payment.void_reason}` : ''}</p>
+                                        <p className="mt-1 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{payment.paid_at ? new Date(payment.paid_at).toLocaleString() : 'Date unavailable'}{payment.reference ? ` · Ref: ${payment.reference}` : ''}</p>
+                                        {payment.void_reason && <div className="mt-2 min-w-0 rounded-lg border border-slate-200 bg-white p-3">
+                                            <p className="text-xs font-semibold text-slate-500">Reversal reason</p>
+                                            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{payment.void_reason}</p>
+                                        </div>}
                                         {payment.can_void && <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => reversePayment(event, payment)}>
                                             <Field label="Reversal reason"><Input name="reason" required /></Field>
                                             <Button disabled={busy} type="submit">Reverse payment</Button>

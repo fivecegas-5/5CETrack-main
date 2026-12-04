@@ -22,6 +22,54 @@ const localDateTime = (offsetMinutes = 0) => {
     const now = new Date();
     return new Date(now.getTime() + offsetMinutes * 60000 - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
+const staffPasswordCharacterSets = [
+    'ABCDEFGHJKLMNPQRSTUVWXYZ',
+    'abcdefghijkmnopqrstuvwxyz',
+    '23456789',
+    '!@#$%&*+-_',
+];
+function generateStaffPassword() {
+    const characters = staffPasswordCharacterSets.join('');
+    const randomIndex = (maximum) => {
+        const limit = Math.floor(256 / maximum) * maximum;
+        const bytes = new Uint8Array(1);
+        do {
+            window.crypto.getRandomValues(bytes);
+        } while (bytes[0] >= limit);
+        return bytes[0] % maximum;
+    };
+    const password = staffPasswordCharacterSets.map((set) => set[randomIndex(set.length)]);
+    while (password.length < 20) password.push(characters[randomIndex(characters.length)]);
+    for (let index = password.length - 1; index > 0; index -= 1) {
+        const swapIndex = randomIndex(index + 1);
+        [password[index], password[swapIndex]] = [password[swapIndex], password[index]];
+    }
+    return password.join('');
+}
+
+function GeneratedPasswordField({ id, label, buttonLabel, value, onChange }) {
+    const [error, setError] = useState('');
+    const generatePassword = () => {
+        if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') {
+            setError('Secure password generation is unavailable in this browser.');
+            return;
+        }
+        onChange(generateStaffPassword());
+        setError('');
+    };
+
+    return (
+        <div className="grid min-w-0 gap-1.5">
+            <label className="text-sm font-semibold text-slate-700" htmlFor={id}>{label}</label>
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+                <Input autoComplete="off" className="font-mono" id={id} name="password" placeholder="Click Generate password" readOnly value={value} />
+                <ActionButton className="min-h-10 shrink-0" onClick={generatePassword} type="button">{buttonLabel}</ActionButton>
+            </div>
+            <p className="text-xs text-slate-500">{value ? 'Copy this password and share it with the staff member securely before saving.' : "Generate a password to set the staff member's login password."}</p>
+            {error && <p className="text-xs font-semibold text-rose-700" role="alert">{error}</p>}
+        </div>
+    );
+}
 
 function ActionButton({ children, className = '', ...props }) {
     return <button className={`primary-gradient inline-flex min-h-9 items-center justify-center rounded-xl px-3 py-2 text-xs font-bold text-white shadow-sm transition disabled:opacity-60 ${className}`} {...props}>{children}</button>;
@@ -87,10 +135,11 @@ function EditModal({ title, onClose, children }) {
     );
 }
 
-function Table({ headers, children }) {
+function Table({ headers, children, columnWidths }) {
     return (
         <div className="min-w-0 max-w-full flex-1 overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className={`w-full min-w-[760px] text-left text-sm ${columnWidths ? 'table-fixed' : ''}`}>
+                {columnWidths && <colgroup>{columnWidths.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>}
                 <thead className="bg-slate-50 text-[11px] font-extrabold uppercase tracking-wider text-slate-500"><tr>{headers.map((header) => <th className={`px-4 py-3 ${header === 'Trend' ? 'w-20 text-center' : ''}`} key={header}>{header}</th>)}</tr></thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">{children}</tbody>
             </table>
@@ -195,40 +244,71 @@ function SalesTable({ sales, emptyMessage = 'No sales recorded in this database 
     const editingSale = sales.find((sale) => sale.id === editingSaleId);
     return (
         <>
-            <Table headers={['Receipt', 'Fuel', 'Branch · pump/nozzle', 'Date & time', 'Recorded by', 'Liters', 'Amount', 'Source / status', 'Actions']}>
-                {sales.map((sale) => (
-                    <tr key={sale.id}>
-                        <td className="px-4 py-3 font-semibold">{sale.receipt || `Sale #${sale.id}`}</td>
-                        <td className="px-4 py-3">{sale.fuel}</td>
-                        <td className="px-4 py-3">{sale.branch} · {sale.pump} / {sale.nozzle}</td>
-                        <td className="px-4 py-3 whitespace-nowrap">{dateTime(sale.sold_at)}</td>
-                        <td className="px-4 py-3">{sale.recorder}</td>
-                        <td className="px-4 py-3">{liters(sale.liters)}</td>
-                        <td className="px-4 py-3 font-bold">{money(sale.amount)}</td>
-                        <td className="px-4 py-3"><div className="grid justify-items-start gap-1"><Status>{sale.status}</Status>{sale.is_imported && <span className="text-[10px] font-bold text-slate-500">Imported · read-only</span>}</div></td>
-                        <td className="px-4 py-3">
-                            {sale.can_edit ? <button aria-label="Edit sale" className="grid size-9 place-items-center rounded-lg border border-violet-200 text-violet-600 transition hover:bg-violet-50" onClick={() => setEditingSaleId(sale.id)} title="Edit" type="button">
-                                <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" /></svg>
-                            </button> : <span className="text-xs text-slate-400">{sale.is_imported ? 'Locked' : '—'}</span>}
-                        </td>
-                    </tr>
-                ))}
-                {!sales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="9">{emptyMessage}</td></tr>}
-            </Table>
+            <div className="grid gap-3 p-3 lg:hidden">
+                {sales.map((sale) => <article className="min-w-0 rounded-xl border border-slate-200 p-3" key={sale.id}>
+                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                            <p className="break-words text-sm font-bold text-slate-900">{sale.receipt || `Sale #${sale.id}`} · {sale.fuel}</p>
+                            <p className="mt-1 break-words text-xs text-slate-500">{sale.branch} · {sale.pump} / {sale.nozzle}</p>
+                        </div>
+                        <Status>{sale.status}</Status>
+                    </div>
+                    <div className="mt-3 grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
+                        <div className="min-w-0"><p className="text-[11px] font-semibold text-slate-500">Date &amp; time</p><p className="mt-1 break-words text-xs text-slate-700">{dateTime(sale.sold_at)}</p></div>
+                        <div className="min-w-0"><p className="text-[11px] font-semibold text-slate-500">Recorded by</p><p className="mt-1 break-words text-xs text-slate-700">{sale.recorder}</p></div>
+                        <div><p className="text-[11px] font-semibold text-slate-500">Liters</p><p className="mt-1 text-xs text-slate-700">{liters(sale.liters)}</p></div>
+                        <div><p className="text-[11px] font-semibold text-slate-500">Amount</p><p className="mt-1 text-xs font-bold text-slate-800">{money(sale.amount)}</p></div>
+                        {sale.is_imported && <p className="col-span-2 text-[11px] font-bold text-slate-500 sm:col-span-3">Imported · read-only</p>}
+                    </div>
+                    {sale.void_reason && <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
+                        <p className="text-xs font-semibold text-slate-500">Void reason</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{sale.void_reason}</p>
+                    </div>}
+                    {sale.correction_reason && <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
+                        <p className="text-xs font-semibold text-slate-500">Correction reason</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{sale.correction_reason}</p>
+                    </div>}
+                    {sale.can_edit && <div className="mt-3 flex justify-end">
+                        <button aria-label="Edit sale" className="grid size-9 place-items-center rounded-lg border border-violet-200 text-violet-600 transition hover:bg-violet-50" onClick={() => setEditingSaleId(sale.id)} title="Edit" type="button">
+                            <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" /></svg>
+                        </button>
+                    </div>}
+                </article>)}
+                {!sales.length && <p className="py-8 text-center text-sm text-slate-500">{emptyMessage}</p>}
+            </div>
+            <div className="hidden lg:block">
+                <Table headers={['Receipt', 'Fuel', 'Branch · pump/nozzle', 'Date & time', 'Recorded by', 'Liters', 'Amount', 'Source / status / reason', 'Actions']}>
+                    {sales.map((sale) => (
+                        <tr key={sale.id}>
+                            <td className="px-4 py-3 font-semibold">{sale.receipt || `Sale #${sale.id}`}</td>
+                            <td className="px-4 py-3">{sale.fuel}</td>
+                            <td className="px-4 py-3">{sale.branch} · {sale.pump} / {sale.nozzle}</td>
+                            <td className="px-4 py-3 whitespace-nowrap">{dateTime(sale.sold_at)}</td>
+                            <td className="px-4 py-3">{sale.recorder}</td>
+                            <td className="px-4 py-3">{liters(sale.liters)}</td>
+                            <td className="px-4 py-3 font-bold">{money(sale.amount)}</td>
+                            <td className="px-4 py-3"><div className="grid min-w-0 justify-items-start gap-1"><Status>{sale.status}</Status>{sale.void_reason && <p className="max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">Void reason: {sale.void_reason}</p>}{sale.correction_reason && <p className="max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">Correction reason: {sale.correction_reason}</p>}{sale.is_imported && <span className="text-[10px] font-bold text-slate-500">Imported · read-only</span>}</div></td>
+                            <td className="px-4 py-3">
+                                {sale.can_edit ? <button aria-label="Edit sale" className="grid size-9 place-items-center rounded-lg border border-violet-200 text-violet-600 transition hover:bg-violet-50" onClick={() => setEditingSaleId(sale.id)} title="Edit" type="button">
+                                    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" /></svg>
+                                </button> : <span className="text-xs text-slate-400">{sale.is_imported ? 'Locked' : '—'}</span>}
+                            </td>
+                        </tr>
+                    ))}
+                    {!sales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="9">{emptyMessage}</td></tr>}
+                </Table>
+            </div>
             {editingSale && <EditModal onClose={() => setEditingSaleId(null)} title={`Edit sale · ${editingSale.receipt || `Sale #${editingSale.id}`}`}>
-                <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,.45fr)]">
-                    <Form action={`/sales/${editingSale.id}`} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" method="PUT">
+                <Form action={`/sales/${editingSale.id}`} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                         <Field label="Receipt number"><Input defaultValue={editingSale.receipt ?? ''} maxLength="100" name="receipt_number" /></Field>
                         <Field label="Liters"><Input defaultValue={editingSale.liters} min="0.001" name="liters" required step="0.001" type="number" /></Field>
                         <Field label="Payment method"><Select defaultValue={editingSale.payment_method || ''} name="payment_method"><option value="">Not specified</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="other">Other</option></Select></Field>
-                        <Field label="Correction reason"><Input name="edit_reason" placeholder="Required for audit" required /></Field>
-                        <div className="flex items-end"><ActionButton type="submit">Save correction</ActionButton></div>
-                    </Form>
-                    <Form action={`/sales/${editingSale.id}/void`} className="grid content-start gap-3 border-t border-slate-200 pt-3 xl:border-l xl:border-t-0 xl:pl-4 xl:pt-0" method="POST">
-                        <Field label="Void reason"><Input name="void_reason" required /></Field>
-                        <ActionButton type="submit">Void and reverse stock</ActionButton>
-                    </Form>
-                </div>
+                        <Field label="Reason"><Input maxLength="2000" name="reason" placeholder="Required for audit" required /></Field>
+                        <div className="flex flex-wrap items-end gap-2 sm:col-span-2 xl:col-span-4">
+                            <ActionButton name="_method" type="submit" value="PUT">Save correction</ActionButton>
+                            <ActionButton formAction={`/sales/${editingSale.id}/void`} type="submit">Void and reverse stock</ActionButton>
+                        </div>
+                </Form>
             </EditModal>}
         </>
     );
@@ -344,6 +424,7 @@ function Dashboard({ data, userName }) {
 function Inventory({ data, isOwner, root }) {
     const [stockTankId, setStockTankId] = useState(null);
     const [adjustmentTankId, setAdjustmentTankId] = useState(null);
+    const [approvalTankId, setApprovalTankId] = useState(null);
     const [historyDialog, setHistoryDialog] = useState(() => (
         new URLSearchParams(window.location.search).get('inventory_dialog') === 'inventory' ? 'inventory' : null
     ));
@@ -352,6 +433,7 @@ function Inventory({ data, isOwner, root }) {
     const highlightedTank = data.inventory.find((tank) => String(tank.id) === highlightedTankId);
     const stockTank = data.inventory.find((tank) => tank.id === stockTankId);
     const adjustmentTank = data.inventory.find((tank) => tank.id === adjustmentTankId);
+    const approvalTank = data.inventory.find((tank) => tank.id === approvalTankId);
     const activeTankIdsWithNozzles = new Set(data.pumps.flatMap((pump) => (
         pump.is_active
             ? pump.nozzles.filter((nozzle) => nozzle.is_active).map((nozzle) => nozzle.tank_id)
@@ -420,7 +502,12 @@ function Inventory({ data, isOwner, root }) {
                         <p className="font-bold text-slate-900">{tank.code} · <span className={fuelTextTone(tank.fuel)}>{tank.fuel}</span></p>
                         <p className="mt-1 text-xs font-medium text-slate-500">{tank.branch} · {tank.capacity_liters.toLocaleString('en-PH')} L capacity{nozzle ? ` · ${nozzle.code}` : ''}</p>
                     </div>
-                    <strong className="text-sm text-slate-800">{liters(tank.stock_liters)}</strong>
+                    <div className="flex items-center gap-3">
+                        <strong className="text-sm text-slate-800">{liters(tank.stock_liters)}</strong>
+                        {isOwner && <button className="min-h-9 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900 transition hover:bg-amber-100" onClick={() => setApprovalTankId(tank.id)} type="button">
+                            Approvals ({(tank.pending_delivery_count ?? 0) + (tank.pending_adjustment_count ?? 0)})
+                        </button>}
+                    </div>
                 </div>
                 <div aria-label={`${tank.code} stock level`} className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
                     <div className={`h-full rounded-full ${fuelBarTone(tank.fuel)}`} style={{ width: `${percent}%` }} />
@@ -527,6 +614,7 @@ function Inventory({ data, isOwner, root }) {
                     <div className="flex items-end justify-end"><ActionButton className="min-h-10 px-4 text-sm" type="submit">Submit adjustment</ActionButton></div>
                 </Form>
             </EditModal>}
+            {approvalTank && isOwner && <TankApprovalDialog key={approvalTank.id} root={root} tank={approvalTank} onClose={() => setApprovalTankId(null)} />}
             {historyDialog === 'inventory' && <EditModal onClose={closeHistoryDialog} title="Inventory details">
                 <Panel title="Inventory details" subtitle="Stock and minimum levels are totaled by fuel type for the selected branch">
                     <Table headers={['Fuel type', 'Current stock', 'Minimum level', 'Status']}>
@@ -558,14 +646,93 @@ function InventoryHistory({ data, root }) {
         <>
             <div className="mb-6">
                 <p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Inventory ledger</p>
-                <h1 className="text-3xl font-extrabold text-slate-900">Inventory history</h1>
-                <p className="mt-1 text-sm text-slate-500">Review fuel deliveries and stock adjustments for the selected branch.</p>
+                <h1 className="text-3xl font-extrabold text-slate-900">Delivery records &amp; adjustment history</h1>
+                <p className="mt-1 text-sm text-slate-500">Read-only records of stock deliveries and adjustments for the selected branch.</p>
             </div>
             <div className="grid gap-5">
                 <Deliveries data={data} historyOnly root={root} />
                 <Adjustments data={data} historyOnly root={root} />
             </div>
         </>
+    );
+}
+
+function TankApprovalDialog({ root, tank, onClose }) {
+    const [reviewData, setReviewData] = useState(null);
+    const [error, setError] = useState('');
+    const [deliveryPage, setDeliveryPage] = useState(1);
+    const [adjustmentPage, setAdjustmentPage] = useState(1);
+
+    useEffect(() => {
+        let cancelled = false;
+        const url = new URL(root.dataset.workspaceUrl, window.location.origin);
+        url.searchParams.set('review_tank_id', String(tank.id));
+        url.searchParams.set('per_page', '10');
+        url.searchParams.set('deliveries_page', String(deliveryPage));
+        url.searchParams.set('adjustments_page', String(adjustmentPage));
+        requestJson(url)
+            .then((response) => {
+                if (!cancelled) setReviewData(response);
+            })
+            .catch((loadError) => {
+                if (!cancelled) setError(loadError.message);
+            });
+        return () => { cancelled = true; };
+    }, [root, tank.id, deliveryPage, adjustmentPage]);
+
+    return (
+        <EditModal onClose={onClose} title={`Stock approvals · ${tank.code}`}>
+            <p className="mb-4 text-sm text-slate-600">Review requests for {tank.branch} · {tank.code} ({tank.fuel}). Approving a request posts its stock movement to the inventory ledger.</p>
+            {error && <p className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">Could not load approvals: {error}</p>}
+            {!reviewData && !error && <p className="py-8 text-center text-sm text-slate-500">Loading pending approvals…</p>}
+            {reviewData && <div className="grid gap-4 lg:grid-cols-2">
+                <Panel title="Stock-in approvals" subtitle={`${reviewData.pagination.deliveries.total} pending`}>
+                    <div className="grid gap-3 p-4">
+                        {reviewData.deliveries.map((delivery) => <article className="rounded-xl border border-slate-200 p-3" key={delivery.id}>
+                            <div className="flex flex-wrap justify-between gap-2"><strong className="text-sm text-slate-900">{liters(delivery.liters)}</strong><Status>{delivery.status}</Status></div>
+                            <p className="mt-1 text-xs text-slate-600">{delivery.supplier || 'Supplier not specified'} · {money(delivery.total_cost)}</p>
+                            {delivery.reference && <p className="mt-1 text-xs text-slate-500">Reference: {delivery.reference}</p>}
+                            <p className="mt-1 text-xs text-slate-500">Received {dateTime(delivery.received_at)} · Requested by {delivery.recorder}</p>
+                            <div className="mt-3 flex gap-2">
+                                <Form action={`/deliveries/${delivery.id}/approve`}><ActionButton className="bg-emerald-700 hover:bg-emerald-800" type="submit">Approve stock-in</ActionButton></Form>
+                                <Form action={`/deliveries/${delivery.id}/reject`}><input name="review_notes" type="hidden" value="Rejected by reviewer from tank approvals." /><button className="min-h-9 rounded-xl border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50" type="submit">Reject</button></Form>
+                            </div>
+                        </article>)}
+                        {!reviewData.deliveries.length && <p className="py-5 text-center text-sm text-slate-500">No stock-in approvals are waiting for this tank.</p>}
+                    </div>
+                    <ApprovalPagination pagination={reviewData.pagination.deliveries} onPageChange={setDeliveryPage} />
+                </Panel>
+                <Panel title="Adjustment approvals" subtitle={`${reviewData.pagination.adjustments.total} pending`}>
+                    <div className="grid gap-3 p-4">
+                        {reviewData.adjustments.map((adjustment) => <article className="rounded-xl border border-slate-200 p-3" key={adjustment.id}>
+                            <div className="flex flex-wrap justify-between gap-2"><strong className="text-sm text-slate-900">{liters(adjustment.quantity_change_liters)}</strong><Status>{adjustment.status}</Status></div>
+                            <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{adjustment.reason}</p>
+                            <p className="mt-1 text-xs text-slate-500">Requested by {adjustment.requester} · {dateTime(adjustment.requested_at)}</p>
+                            <div className="mt-3 flex gap-2">
+                                <Form action={`/adjustments/${adjustment.id}/approve`}><ActionButton className="bg-emerald-700 hover:bg-emerald-800" type="submit">Approve adjustment</ActionButton></Form>
+                                <Form action={`/adjustments/${adjustment.id}/reject`}><input name="review_notes" type="hidden" value="Rejected by reviewer from tank approvals." /><button className="min-h-9 rounded-xl border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50" type="submit">Reject</button></Form>
+                            </div>
+                        </article>)}
+                        {!reviewData.adjustments.length && <p className="py-5 text-center text-sm text-slate-500">No adjustment approvals are waiting for this tank.</p>}
+                    </div>
+                    <ApprovalPagination pagination={reviewData.pagination.adjustments} onPageChange={setAdjustmentPage} />
+                </Panel>
+            </div>}
+        </EditModal>
+    );
+}
+
+function ApprovalPagination({ pagination, onPageChange }) {
+    if (pagination.last_page < 2) return null;
+
+    return (
+        <nav aria-label="Approval request pages" className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-xs">
+            <span className="text-slate-500">Page {pagination.current_page} of {pagination.last_page}</span>
+            <div className="flex gap-2">
+                <button className="rounded-lg border border-slate-200 px-3 py-2 font-bold text-slate-700 disabled:opacity-40" disabled={pagination.current_page <= 1} onClick={() => onPageChange((page) => page - 1)} type="button">Previous</button>
+                <button className="rounded-lg border border-slate-200 px-3 py-2 font-bold text-slate-700 disabled:opacity-40" disabled={pagination.current_page >= pagination.last_page} onClick={() => onPageChange((page) => page + 1)} type="button">Next</button>
+            </div>
+        </nav>
     );
 }
 
@@ -597,19 +764,49 @@ function Transactions({ data, isOwner }) {
                     <PageNavigation editablePage pagination={data.pagination.sales} parameter="sales_page" showSinglePage summary={paginationSummary} />
                 </Panel>
                 <Panel allowOverflow pinFooter title="Credit sales" subtitle={`${data.credit_sales?.length ?? 0} records on this page · ${data.pagination.credit_sales.total} total`}>
-                    <Table headers={['Customer', 'Fuel', 'Branch · pump/nozzle/tank', 'Date & time', 'Liters', 'Amount', 'Balance', 'Status']}>
-                        {filteredCreditSales.map((sale) => <tr key={sale.id}>
-                            <td className="px-4 py-3"><strong>{sale.customer}</strong>{sale.agreement_reference && <small className="mt-1 block text-xs text-slate-500">{sale.agreement_reference}</small>}</td>
-                            <td className="px-4 py-3">{sale.fuel}</td>
-                            <td className="px-4 py-3">{sale.branch} · {sale.pump} / {sale.nozzle} / {sale.tank}</td>
-                            <td className="whitespace-nowrap px-4 py-3">{dateTime(sale.sold_at)}</td>
-                            <td className="px-4 py-3">{liters(sale.liters)}</td>
-                            <td className="px-4 py-3 font-semibold">{money(sale.amount)}</td>
-                            <td className="px-4 py-3">{sale.balance === null ? '—' : money(sale.balance)}</td>
-                            <td className="px-4 py-3"><Status>{sale.status}</Status></td>
-                        </tr>)}
-                        {!filteredCreditSales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="8">{hasSearchQuery ? 'No credit sales match your search on this page.' : 'No credit sales recorded.'}</td></tr>}
-                    </Table>
+                    <div className="grid gap-3 p-3 lg:hidden">
+                        {filteredCreditSales.map((sale) => <article className="min-w-0 rounded-xl border border-slate-200 p-3" key={sale.id}>
+                            <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                    <p className="break-words text-sm font-bold text-slate-900">{sale.customer}</p>
+                                    {sale.agreement_reference && <p className="mt-1 break-words text-xs text-slate-500">{sale.agreement_reference}</p>}
+                                </div>
+                                <Status>{sale.status}</Status>
+                            </div>
+                            <p className="mt-2 break-words text-xs text-slate-600">{sale.branch} · {sale.pump} / {sale.nozzle} / {sale.tank}</p>
+                            <div className="mt-3 grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
+                                <div><p className="text-[11px] font-semibold text-slate-500">Fuel</p><p className="mt-1 text-xs text-slate-700">{sale.fuel}</p></div>
+                                <div className="min-w-0"><p className="text-[11px] font-semibold text-slate-500">Date &amp; time</p><p className="mt-1 break-words text-xs text-slate-700">{dateTime(sale.sold_at)}</p></div>
+                                <div><p className="text-[11px] font-semibold text-slate-500">Liters</p><p className="mt-1 text-xs text-slate-700">{liters(sale.liters)}</p></div>
+                                <div><p className="text-[11px] font-semibold text-slate-500">Amount</p><p className="mt-1 text-xs font-bold text-slate-800">{money(sale.amount)}</p></div>
+                                <div><p className="text-[11px] font-semibold text-slate-500">Balance</p><p className="mt-1 text-xs text-slate-700">{sale.balance === null ? '—' : money(sale.balance)}</p></div>
+                            </div>
+                            {sale.void_reason && <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
+                                <p className="text-xs font-semibold text-slate-500">Void reason</p>
+                                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{sale.void_reason}</p>
+                            </div>}
+                            {sale.correction_reason && <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
+                                <p className="text-xs font-semibold text-slate-500">Correction reason</p>
+                                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{sale.correction_reason}</p>
+                            </div>}
+                        </article>)}
+                        {!filteredCreditSales.length && <p className="py-8 text-center text-sm text-slate-500">{hasSearchQuery ? 'No credit sales match your search on this page.' : 'No credit sales recorded.'}</p>}
+                    </div>
+                    <div className="hidden lg:block">
+                        <Table headers={['Customer', 'Fuel', 'Branch · pump/nozzle/tank', 'Date & time', 'Liters', 'Amount', 'Balance', 'Status / reason']}>
+                            {filteredCreditSales.map((sale) => <tr key={sale.id}>
+                                <td className="px-4 py-3"><strong>{sale.customer}</strong>{sale.agreement_reference && <small className="mt-1 block text-xs text-slate-500">{sale.agreement_reference}</small>}</td>
+                                <td className="px-4 py-3">{sale.fuel}</td>
+                                <td className="px-4 py-3">{sale.branch} · {sale.pump} / {sale.nozzle} / {sale.tank}</td>
+                                <td className="whitespace-nowrap px-4 py-3">{dateTime(sale.sold_at)}</td>
+                                <td className="px-4 py-3">{liters(sale.liters)}</td>
+                                <td className="px-4 py-3 font-semibold">{money(sale.amount)}</td>
+                                <td className="px-4 py-3">{sale.balance === null ? '—' : money(sale.balance)}</td>
+                                <td className="px-4 py-3"><div className="grid min-w-0 justify-items-start gap-1"><Status>{sale.status}</Status>{sale.void_reason && <p className="max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">Void reason: {sale.void_reason}</p>}{sale.correction_reason && <p className="max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">Correction reason: {sale.correction_reason}</p>}</div></td>
+                            </tr>)}
+                            {!filteredCreditSales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="8">{hasSearchQuery ? 'No credit sales match your search on this page.' : 'No credit sales recorded.'}</td></tr>}
+                        </Table>
+                    </div>
                     <PageNavigation editablePage pagination={data.pagination.credit_sales} parameter="credit_sales_page" showSinglePage />
                 </Panel>
             </div>
@@ -622,7 +819,7 @@ function Sales({ data, root }) {
     const [selectedPumpId, setSelectedPumpId] = useState('');
     const [selectedNozzleId, setSelectedNozzleId] = useState('');
     const [litersInput, setLitersInput] = useState('');
-    const [paymentMethod, setPaymentMethod] = useState('cash');
+    const [paymentMethod, setPaymentMethod] = useState('');
     const [customers, setCustomers] = useState([]);
     const [customersError, setCustomersError] = useState('');
     const [saleError, setSaleError] = useState('');
@@ -678,7 +875,7 @@ function Sales({ data, root }) {
             setSelectedPumpId('');
             setSelectedNozzleId('');
             setLitersInput('');
-            setPaymentMethod('cash');
+            setPaymentMethod('');
         } catch (error) {
             setSaleError(error.message);
         } finally {
@@ -714,13 +911,12 @@ function Sales({ data, root }) {
                             <div><p className="text-xs font-semibold text-slate-500">Price per liter</p><p className="mt-1 font-bold text-slate-900">{pricePerLiter === null ? 'Select nozzle' : `${money(pricePerLiter)} / L`}</p></div>
                             <div><p className="text-xs font-semibold text-slate-500">Computed sale total</p><p className="mt-1 font-extrabold text-slate-900">{totalAmount === null ? '—' : money(totalAmount)}</p></div>
                         </div>
-                        <Field label="Receipt number"><Input maxLength="100" name="receipt_number" placeholder="Optional" /></Field>
-                        <Field label="Payment method"><Select name="payment_method" onChange={(event) => setPaymentMethod(event.target.value)} value={paymentMethod}><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="other">Other</option><option value="credit">Credit</option></Select></Field>
+                        <Field label="Payment method"><Select name="payment_method" onChange={(event) => setPaymentMethod(event.target.value)} required value={paymentMethod}><option value="">Choose payment method</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="other">Other</option><option value="credit">Credit</option></Select></Field>
+                        {paymentMethod && <Field label="Receipt number"><Input maxLength="100" name="receipt_number" placeholder="Optional" /></Field>}
                         {paymentMethod === 'credit' && <>
                             <Field label="Credit customer"><Select disabled={!activeCustomers.length} name="fuel_credit_customer_id" required><option value="">{activeCustomers.length ? 'Choose customer' : 'No active customers registered'}</option>{activeCustomers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</Select></Field>
                             <Field label="Monthly payment"><div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-semibold text-slate-500">₱</span><Input className="pl-8" min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></div></Field>
                             <Field label="First due date"><Input defaultValue={localDateTime().slice(0, 10)} min={localDateTime().slice(0, 10)} name="first_due_date" required type="date" /></Field>
-                            <Field label="Agreement document (optional)"><Input accept=".pdf,.jpg,.jpeg,.png" name="agreement" type="file" /></Field>
                             {customersError && <p className="text-sm text-rose-700 md:col-span-2" role="alert">Could not load credit customers: {customersError}</p>}
                             {!activeCustomers.length && !customersError && <p className="text-sm text-amber-700 md:col-span-2">Ask an owner to add an active credit customer using Credit customers &amp; payments.</p>}
                         </>}
@@ -738,6 +934,7 @@ function Deliveries({ data, root, historyOnly = false }) {
     const [reversingDeliveryId, setReversingDeliveryId] = useState(null);
     const editingDelivery = data.deliveries.find((delivery) => delivery.id === editingDeliveryId);
     const reversingDelivery = data.deliveries.find((delivery) => delivery.id === reversingDeliveryId);
+    const isOwner = root.dataset.isOwner === 'true';
     const availableTanks = data.inventory.filter((tank) => tank.is_active && (!root.dataset.activeBranchId || String(tank.branch_id) === root.dataset.activeBranchId));
     return (
         <>
@@ -753,8 +950,15 @@ function Deliveries({ data, root, historyOnly = false }) {
                         <ActionButton className="min-h-11 text-sm" type="submit">Submit delivery</ActionButton>
                     </Form>
                 </Panel>}
-                <Panel pinFooter title="Delivery records" subtitle={`${data.deliveries.length} latest records`}>
-                    <Table headers={['Branch · Tank', 'Supplier / reference', 'Received', 'Liters', 'Cost', 'Status / review reason', 'Actions']}>
+                <Panel pinFooter title="Delivery records" subtitle={historyOnly ? `${data.pagination.deliveries.total} total records` : `Pending reviews first · ${data.pagination.deliveries.total} total records`}>
+                    <Table
+                        columnWidths={historyOnly
+                            ? ['18%', '18%', '15%', '9%', '10%', '30%']
+                            : ['16%', '15%', '13%', '8%', '9%', '26%', '13%']}
+                        headers={historyOnly
+                            ? ['Branch · Tank', 'Supplier / reference', 'Received', 'Liters', 'Cost', 'Status / review reason']
+                            : ['Branch · Tank', 'Supplier / reference', 'Received', 'Liters', 'Cost', 'Status / review reason', 'Actions']}
+                    >
                         {data.deliveries.map((delivery) => (
                             <React.Fragment key={delivery.id}>
                                 <tr>
@@ -765,30 +969,30 @@ function Deliveries({ data, root, historyOnly = false }) {
                                     <td className="px-4 py-3 align-middle">{money(delivery.total_cost)}</td>
                                     <td className="px-4 py-3 align-middle">
                                         <Status>{delivery.status}</Status>
-                                        {delivery.review_notes && <p className="mt-2 max-w-56 whitespace-normal text-xs leading-5 text-slate-500">{delivery.review_notes}</p>}
+                                        {delivery.review_notes && <p className="mt-2 min-w-0 max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-slate-500 [overflow-wrap:anywhere]">{delivery.review_notes}</p>}
                                     </td>
-                                    <td className="px-4 py-3 align-middle">
+                                    {!historyOnly && <td className="px-4 py-3 align-middle">
                                         <div className="flex items-center gap-2">
                                             {delivery.status === 'pending' && delivery.can_edit && <button aria-label="Edit delivery" className="grid size-9 place-items-center rounded-lg border border-violet-200 text-violet-600 transition hover:bg-violet-50" onClick={() => setEditingDeliveryId(delivery.id)} title="Edit" type="button">
                                                 <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" /></svg>
                                             </button>}
-                                            {delivery.status === 'pending' && <Form action={`/deliveries/${delivery.id}/approve`}><button aria-label="Approve delivery" className="grid size-9 place-items-center rounded-lg border border-emerald-200 text-emerald-700 transition hover:bg-emerald-50" title="Approve" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></svg></button></Form>}
-                                            {delivery.status === 'pending' && <Form action={`/deliveries/${delivery.id}/reject`}><input name="review_notes" type="hidden" value="Archived by the reviewer from delivery records." /><button aria-label="Archive delivery" className="grid size-9 place-items-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50" title="Archive" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></svg></button></Form>}
+                                            {isOwner && delivery.status === 'pending' && <Form action={`/deliveries/${delivery.id}/approve`}><button aria-label="Approve delivery" className="grid size-9 place-items-center rounded-lg border border-emerald-200 text-emerald-700 transition hover:bg-emerald-50" title="Approve" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></svg></button></Form>}
+                                            {isOwner && delivery.status === 'pending' && <Form action={`/deliveries/${delivery.id}/reject`}><input name="review_notes" type="hidden" value="Archived by the reviewer from delivery records." /><button aria-label="Archive delivery" className="grid size-9 place-items-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50" title="Archive" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></svg></button></Form>}
                                             {delivery.can_reverse && <button aria-label={`Reverse delivery for ${delivery.tank}`} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-amber-200 px-3 text-xs font-bold text-amber-800 transition hover:bg-amber-50" onClick={() => setReversingDeliveryId(delivery.id)} title="Reverse delivery" type="button">
                                                 <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
                                                 <span>Reverse</span>
                                             </button>}
                                         </div>
-                                    </td>
+                                    </td>}
                                 </tr>
                             </React.Fragment>
                         ))}
-                        {!data.deliveries.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="7">No deliveries recorded.</td></tr>}
+                        {!data.deliveries.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={historyOnly ? 6 : 7}>No deliveries recorded.</td></tr>}
                     </Table>
                     <PageNavigation editablePage pagination={data.pagination.deliveries} parameter="deliveries_page" showSinglePage />
                 </Panel>
             </div>
-            {editingDelivery && editingDelivery.can_edit && <EditModal onClose={() => setEditingDeliveryId(null)} title={`Edit delivery · ${editingDelivery.tank}`}>
+            {!historyOnly && editingDelivery && editingDelivery.can_edit && <EditModal onClose={() => setEditingDeliveryId(null)} title={`Edit delivery · ${editingDelivery.tank}`}>
                 <Form action={`/deliveries/${editingDelivery.id}`} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" method="PUT">
                     <Field label="Tank"><Select defaultValue={editingDelivery.tank_id} name="fuel_tank_id" required>{availableTanks.filter((tank) => tank.branch_id === editingDelivery.branch_id).map((tank) => <option key={tank.id} value={tank.id}>{tank.code} · {tank.fuel}</option>)}</Select></Field>
                     <Field label="Liters"><Input defaultValue={editingDelivery.liters} min="0.001" name="delivered_liters" required step="0.001" type="number" /></Field>
@@ -799,7 +1003,7 @@ function Deliveries({ data, root, historyOnly = false }) {
                     <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-3"><ActionButton type="submit">Save pending delivery</ActionButton></div>
                 </Form>
             </EditModal>}
-            {reversingDelivery && reversingDelivery.can_reverse && <EditModal onClose={() => setReversingDeliveryId(null)} title={`Reverse delivery · ${reversingDelivery.tank}`}>
+            {!historyOnly && reversingDelivery && reversingDelivery.can_reverse && <EditModal onClose={() => setReversingDeliveryId(null)} title={`Reverse delivery · ${reversingDelivery.tank}`}>
                 <div className="grid gap-4">
                     <p className="text-sm leading-6 text-slate-600">This reverses the approved stock-in entry. Provide a reason so the change remains clear in the audit history.</p>
                     <Form action={`/deliveries/${reversingDelivery.id}/void`} className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
@@ -815,7 +1019,7 @@ function Deliveries({ data, root, historyOnly = false }) {
     );
 }
 
-function Adjustments({ data, root, historyOnly = false }) {
+function Adjustments({ data, root, historyOnly = false, isOwner = root.dataset.isOwner === 'true' }) {
     const [adjustmentDialog, setAdjustmentDialog] = useState(null);
     const activeAdjustment = data.adjustments.find((adjustment) => adjustment.id === adjustmentDialog?.id);
     const tanks = data.inventory.filter((tank) => tank.is_active && (!root.dataset.activeBranchId || String(tank.branch_id) === root.dataset.activeBranchId));
@@ -833,31 +1037,36 @@ function Adjustments({ data, root, historyOnly = false }) {
                         <ActionButton className="min-h-11 text-sm" type="submit">Submit for review</ActionButton>
                     </Form>
                 </Panel>}
-                <Panel allowOverflow pinFooter title="Adjustment history" subtitle={`${data.adjustments.length} latest records`}>
-                    <Table headers={['Branch · Tank', 'Change', 'Reason', 'Requested by', 'Status', 'Actions']}>
-                        {data.adjustments.map((adjustment) => <tr key={adjustment.id}>
-                            <td className="px-4 py-3">{adjustment.branch} · {adjustment.tank} ({adjustment.fuel})</td>
-                            <td className="px-4 py-3">{liters(adjustment.quantity_change_liters)}</td>
-                            <td className="px-4 py-3">{adjustment.reason}</td>
-                            <td className="px-4 py-3">{adjustment.requester}</td>
-                            <td className="px-4 py-3"><Status>{adjustment.status}</Status></td>
-                            <td className="px-4 py-3">
-                                <div className="flex items-center gap-2">
-                                    {adjustment.status === 'pending' && adjustment.can_edit && <button aria-label="Edit adjustment" className="grid size-9 place-items-center rounded-lg border border-violet-200 text-violet-600 transition hover:bg-violet-50" onClick={() => setAdjustmentDialog({ id: adjustment.id, action: 'edit' })} title="Edit" type="button">
-                                        <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" /></svg>
-                                    </button>}
-                                    {adjustment.status === 'pending' && <Form action={`/adjustments/${adjustment.id}/approve`}><button aria-label="Approve adjustment" className="grid size-9 place-items-center rounded-lg border border-emerald-200 text-emerald-700 transition hover:bg-emerald-50" title="Approve" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></svg></button></Form>}
-                                    {adjustment.status === 'pending' && <Form action={`/adjustments/${adjustment.id}/reject`}><input name="review_notes" type="hidden" value="Archived by the reviewer from adjustment history." /><button aria-label="Archive adjustment" className="grid size-9 place-items-center rounded-lg border border-rose-200 text-rose-600 transition hover:bg-rose-50" title="Archive" type="submit"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></svg></button></Form>}
-                                    {adjustment.can_reverse && <button aria-label="Reverse adjustment" className="grid size-9 place-items-center rounded-lg border border-amber-200 text-amber-700 transition hover:bg-amber-50" onClick={() => setAdjustmentDialog({ id: adjustment.id, action: 'reverse' })} title="Reverse" type="button"><svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg></button>}
+                <Panel allowOverflow pinFooter title="Adjustment history" subtitle={historyOnly ? `${data.pagination.adjustments.total} total records` : `Pending reviews first · ${data.pagination.adjustments.total} total records`}>
+                    <div className="grid gap-3 p-3">
+                        {data.adjustments.map((adjustment) => <article className="min-w-0 rounded-xl border border-slate-200 p-4" key={adjustment.id}>
+                            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <p className="break-words text-sm font-bold text-slate-900">{adjustment.branch} · {adjustment.tank} ({adjustment.fuel})</p>
+                                    <p className="mt-1 text-xs text-slate-500">Requested by {adjustment.requester}</p>
                                 </div>
-                            </td>
-                        </tr>)}
-                        {!data.adjustments.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="6">No adjustments recorded.</td></tr>}
-                    </Table>
+                                <div className="flex shrink-0 items-center gap-3">
+                                    <strong className="text-sm text-slate-800">{liters(adjustment.quantity_change_liters)}</strong>
+                                    <Status>{adjustment.status}</Status>
+                                </div>
+                            </div>
+                            <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
+                                <p className="text-xs font-semibold text-slate-500">Reason</p>
+                                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{adjustment.reason}</p>
+                            </div>
+                            {!historyOnly && <div className="mt-3 flex flex-wrap gap-2">
+                                {adjustment.status === 'pending' && adjustment.can_edit && <button className="min-h-9 rounded-lg border border-violet-200 px-3 text-xs font-bold text-violet-700 transition hover:bg-violet-50" onClick={() => setAdjustmentDialog({ id: adjustment.id, action: 'edit' })} type="button">Edit</button>}
+                                {isOwner && adjustment.status === 'pending' && <Form action={`/adjustments/${adjustment.id}/approve`}><ActionButton className="min-h-9" type="submit">Approve</ActionButton></Form>}
+                                {isOwner && adjustment.status === 'pending' && <Form action={`/adjustments/${adjustment.id}/reject`}><input name="review_notes" type="hidden" value="Archived by the reviewer from adjustment history." /><button className="min-h-9 rounded-lg border border-rose-200 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-50" type="submit">Reject</button></Form>}
+                                {adjustment.can_reverse && <button className="min-h-9 rounded-lg border border-amber-200 px-3 text-xs font-bold text-amber-800 transition hover:bg-amber-50" onClick={() => setAdjustmentDialog({ id: adjustment.id, action: 'reverse' })} type="button">Reverse</button>}
+                            </div>}
+                        </article>)}
+                        {!data.adjustments.length && <p className="py-8 text-center text-sm text-slate-500">No adjustments recorded.</p>}
+                    </div>
                     <PageNavigation editablePage pagination={data.pagination.adjustments} parameter="adjustments_page" showSinglePage />
                 </Panel>
             </div>
-            {activeAdjustment && adjustmentDialog?.action === 'edit' && activeAdjustment.can_edit && <EditModal onClose={() => setAdjustmentDialog(null)} title={`Edit adjustment · ${activeAdjustment.tank}`}>
+            {!historyOnly && activeAdjustment && adjustmentDialog?.action === 'edit' && activeAdjustment.can_edit && <EditModal onClose={() => setAdjustmentDialog(null)} title={`Edit adjustment · ${activeAdjustment.tank}`}>
                 <Form action={`/adjustments/${activeAdjustment.id}`} className="grid gap-4 sm:grid-cols-2" method="PUT">
                     <Field label="Tank"><Select defaultValue={activeAdjustment.tank_id} name="fuel_tank_id" required>{tanks.filter((tank) => tank.branch_id === activeAdjustment.branch_id).map((tank) => <option key={tank.id} value={tank.id}>{tank.code} · {tank.fuel}</option>)}</Select></Field>
                     <Field label="Quantity change (L)"><Input defaultValue={activeAdjustment.quantity_change_liters} name="quantity_change_liters" required step="0.001" type="number" /></Field>
@@ -865,7 +1074,7 @@ function Adjustments({ data, root, historyOnly = false }) {
                     <div className="flex items-end"><ActionButton type="submit">Save pending adjustment</ActionButton></div>
                 </Form>
             </EditModal>}
-            {activeAdjustment && adjustmentDialog?.action === 'reverse' && activeAdjustment.can_reverse && <EditModal onClose={() => setAdjustmentDialog(null)} title={`Reverse adjustment · ${activeAdjustment.tank}`}>
+            {!historyOnly && activeAdjustment && adjustmentDialog?.action === 'reverse' && activeAdjustment.can_reverse && <EditModal onClose={() => setAdjustmentDialog(null)} title={`Reverse adjustment · ${activeAdjustment.tank}`}>
                 <Form action={`/adjustments/${activeAdjustment.id}/void`} className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                     <Field label="Reversal reason"><Input name="void_reason" required /></Field>
                     <ActionButton type="submit">Reverse posted adjustment</ActionButton>
@@ -1282,6 +1491,8 @@ function Reports({ data, root }) {
 
 function Users({ data, root }) {
     const editableUsers = data.users;
+    const [newPassword, setNewPassword] = useState('');
+    const [staffPasswords, setStaffPasswords] = useState({});
     return (
         <>
             <div className="mb-6"><p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Access management</p><h1 className="text-3xl font-extrabold text-slate-900">Team management</h1><p className="mt-1 text-sm text-slate-500">Staff accounts can be edited or deactivated; accounts are not physically deleted.</p></div>
@@ -1292,9 +1503,8 @@ function Users({ data, root }) {
                         <Field label="Name"><Input maxLength="255" name="name" required /></Field>
                         <Field label="Email"><Input name="email" required type="email" /></Field>
                         <input name="role" type="hidden" value="staff" />
-                        <Field label="Password"><Input minLength="10" name="password" required type="password" /></Field>
-                        <Field label="Confirm password"><Input minLength="10" name="password_confirmation" required type="password" /></Field>
-                        <div className="flex items-end"><ActionButton className="min-h-10" type="submit">Create account</ActionButton></div>
+                        <GeneratedPasswordField buttonLabel="Generate password" id="new-staff-password" label="Generated password" onChange={setNewPassword} value={newPassword} />
+                        <div className="flex items-end"><ActionButton className="min-h-10" disabled={!newPassword} type="submit">Create account</ActionButton></div>
                     </Form>
                 </Panel>
             </div>
@@ -1310,8 +1520,7 @@ function Users({ data, root }) {
                                 <Field label="Email"><Input defaultValue={member.email} name="email" required type="email" /></Field>
                                 <Field label="Branch"><Select defaultValue={member.branch_id} name="branch_id" required>{data.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</Select></Field>
                                 <input name="role" type="hidden" value="staff" />
-                                <Field label="New password (optional)"><Input name="password" type="password" /></Field>
-                                <Field label="Confirm password"><Input name="password_confirmation" type="password" /></Field>
+                                <GeneratedPasswordField buttonLabel="Generate new password" id={`staff-password-${member.id}`} label="New password (optional)" onChange={(password) => setStaffPasswords((current) => ({ ...current, [member.id]: password }))} value={staffPasswords[member.id] ?? ''} />
                                 <ActionButton type="submit">Save staff changes</ActionButton>
                             </Form>
                             <Form action={`/users/${member.id}/status`} className="flex items-end" method="PATCH">
@@ -1332,7 +1541,7 @@ function Settings({ theme, onThemeChange }) {
         <>
             <div className="mb-6">
                 <p className="text-[11px] font-extrabold uppercase tracking-widest text-rose-700">Preferences</p>
-                <h1 className="text-3xl font-extrabold text-slate-900">Settings</h1>
+                <h1 className="text-3xl font-extrabold text-slate-900">Theme</h1>
                 <p className="mt-1 text-sm text-slate-500">Personalize how Five CE Gas looks on this device.</p>
             </div>
             <section aria-labelledby="theme-preferences-title" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">

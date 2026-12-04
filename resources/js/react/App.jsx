@@ -59,7 +59,7 @@ const pageTitles = {
     'setup-tanks': 'Fuel tanks',
     'setup-products': 'Fuel products',
     users: 'Team management',
-    settings: 'Settings',
+    settings: 'Theme',
 };
 
 const navigation = [
@@ -70,7 +70,7 @@ const navigation = [
         icon: '▤',
         page: 'inventory',
         children: [
-            { label: 'Inventory history', href: '/inventory/history', page: 'inventory-history' },
+            { label: 'Delivery records & adjustment history', href: '/inventory/history', page: 'inventory-history' },
         ],
     },
     { label: 'Fuel sales', href: '/sales', icon: '↗', page: 'sales' },
@@ -80,7 +80,7 @@ const navigation = [
     {
         label: 'Station setup',
         href: '/setup',
-        icon: '⛽',
+        icon: <svg aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" viewBox="0 0 24 24"><path d="M4 21h16M6 21V4.5A1.5 1.5 0 0 1 7.5 3h7A1.5 1.5 0 0 1 16 4.5V21M8.5 6h5v5h-5zM16 8h1.5l2 2v7a2 2 0 0 1-4 0v-3" /></svg>,
         page: 'setup',
         children: [
             { label: 'Fuel tanks', href: '/setup/tanks', page: 'setup-tanks' },
@@ -88,7 +88,7 @@ const navigation = [
         ],
     },
     { label: 'Team management', href: '/users', icon: '♙', page: 'users' },
-    { label: 'Settings', href: '/settings', icon: '⚙', page: 'settings' },
+    { label: 'Theme', href: '/settings', icon: <svg aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.6-3.2c-.7-.9-.1-2.3 1.1-2.3h1.4a3.7 3.7 0 0 0 3.7-3.7C21 6.9 17 3 12 3Z" /><circle cx="7.5" cy="11" r=".8" /><circle cx="10" cy="7.5" r=".8" /><circle cx="14" cy="7.5" r=".8" /></svg>, page: 'settings' },
 ];
 
 function Button({ children, className = '', type = 'button', ...props }) {
@@ -678,7 +678,7 @@ function SetupPage({ data, activeBranchId, status, error, page }) {
             </SetupEditModal>}
             {isTankPage && deletingTank && <SetupEditModal onClose={() => setDeletingTankId(null)} title={`Delete tank ${deletingTank.code}?`}>
                 <div className="grid gap-5">
-                    <p className="text-sm leading-6 text-slate-600">This permanently removes the tank and any connected nozzles only when it has no operational history. A zero opening-stock entry is removed with the tank; tanks with other history must be archived so their records remain auditable.</p>
+                    <p className="text-sm leading-6 text-slate-600">This permanently removes the tank, its opening-stock entry, and any connected nozzles only when there are no sales, deliveries, adjustments, shift readings, or calibration records. Tanks with operational history must be archived so those records remain auditable.</p>
                     <div className="flex flex-wrap justify-end gap-2">
                         <button className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setDeletingTankId(null)} type="button">Cancel</button>
                         <ServerForm action={`/setup/tanks/${deletingTank.id}`} method="DELETE">
@@ -1091,8 +1091,8 @@ function App({ root }) {
                                 child.page === page && (!child.dialog || new URLSearchParams(window.location.search).get('inventory_dialog') === child.dialog)
                             ));
                             return <div key={item.label}>
-                                <div className={`flex items-center rounded-lg text-sm font-semibold transition ${sectionActive ? 'primary-gradient text-white shadow-md shadow-black/15' : 'text-white/75 hover:bg-white/[0.09] hover:text-white'}`}>
-                                    <a className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5" href={item.href} onClick={() => setMobileNavOpen(false)}>
+                                <div className={`flex items-center rounded-lg text-sm ${item.page === 'setup' ? 'font-bold' : 'font-semibold'} transition ${sectionActive ? 'primary-gradient text-white shadow-md shadow-black/15' : 'text-white/75 hover:bg-white/[0.09] hover:text-white'}`}>
+                                    <a className={`flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 ${sectionActive ? 'text-white' : 'text-white/75 hover:text-white'}`} href={item.href} onClick={() => setMobileNavOpen(false)}>
                                         <span className="grid size-6 place-items-center text-base">{item.icon}</span>
                                         <span>{item.label}</span>
                                         {sectionActive && <span className="ml-auto size-1.5 rounded-full bg-white/80" />}

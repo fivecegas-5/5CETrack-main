@@ -12,8 +12,10 @@ use App\Models\FuelProduct;
 use App\Models\FuelPump;
 use App\Models\FuelTank;
 use App\Models\InventoryMovement;
+use App\Models\NozzleReading;
 use App\Models\Shift;
 use App\Models\StockAdjustment;
+use App\Models\TankReading;
 use App\Models\User;
 use App\Services\InventoryLedger;
 use Illuminate\Http\RedirectResponse;
@@ -332,26 +334,39 @@ class SetupController extends Controller
         DB::transaction(function () use ($request, $tank): void {
             $this->assertNoOpenShift((int) $tank->branch_id);
             $lockedTank = FuelTank::query()->whereKey($tank->id)->lockForUpdate()->firstOrFail();
-            $hasHistory = $lockedTank->movements()
-                ->where(fn ($query) => $query
-                    ->where('movement_type', '!=', 'opening_balance')
-                    ->orWhere('signed_quantity_liters', '!=', 0))
-                ->exists()
-                || $lockedTank->deliveries()->exists()
-                || StockAdjustment::query()->where('fuel_tank_id', $lockedTank->id)->exists()
-                || $lockedTank->calibrationPoints()->exists()
-                || $lockedTank->nozzles()->whereHas('sales')->exists();
+            $nozzleIds = $lockedTank->nozzles()->pluck('id');
+            $history = [];
+            if ($lockedTank->movements()->where('movement_type', '!=', 'opening_balance')->exists()) {
+                $history[] = 'inventory movements';
+            }
+            if ($lockedTank->deliveries()->exists()) {
+                $history[] = 'deliveries';
+            }
+            if (StockAdjustment::query()->where('fuel_tank_id', $lockedTank->id)->exists()) {
+                $history[] = 'stock adjustments';
+            }
+            if ($lockedTank->calibrationPoints()->exists()) {
+                $history[] = 'calibration data';
+            }
+            if (TankReading::query()->where('fuel_tank_id', $lockedTank->id)->exists()) {
+                $history[] = 'shift tank readings';
+            }
+            if ($lockedTank->nozzles()->whereHas('sales')->exists()) {
+                $history[] = 'sales through a connected nozzle';
+            }
+            if (NozzleReading::query()->whereIn('fuel_nozzle_id', $nozzleIds)->exists()) {
+                $history[] = 'shift nozzle readings';
+            }
 
-            if ($hasHistory) {
+            if ($history !== []) {
                 throw ValidationException::withMessages([
-                    'tank' => 'This tank has linked operational history and cannot be deleted. Archive it to preserve the audit trail.',
+                    'tank' => 'Cannot delete this tank because it has linked '.implode(', ', $history).'. Archive it to preserve those records.',
                 ]);
             }
 
             $this->audit($request, 'fuel-tank.deleted', $lockedTank, $lockedTank->getAttributes(), null);
             $lockedTank->movements()
                 ->where('movement_type', 'opening_balance')
-                ->where('signed_quantity_liters', 0)
                 ->delete();
             $lockedTank->nozzles()->delete();
             $lockedTank->delete();

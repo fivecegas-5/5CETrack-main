@@ -53,7 +53,7 @@ class UserController extends Controller
                 'integer',
                 Rule::exists('branches', 'id')->where('is_active', true),
             ],
-            'password' => ['required', 'string', 'min:10', 'confirmed'],
+            'password' => ['required', 'string', 'min:10'],
         ]);
 
         abort_unless($actor->canAccessBranch((int) $data['branch_id']), 404);
@@ -112,7 +112,7 @@ class UserController extends Controller
                 'integer',
                 Rule::exists('branches', 'id')->where('is_active', true),
             ],
-            'password' => ['sometimes', 'nullable', 'string', 'min:10', 'confirmed'],
+            'password' => ['sometimes', 'nullable', 'string', 'min:10'],
         ]);
         $data['branch_id'] = $requestedBranchId;
         $data['role'] = UserRole::Staff->value;

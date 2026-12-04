@@ -1,5 +1,5 @@
 @extends('layouts.app')
 
-@section('title', 'Inventory history')
-@section('section', 'Inventory history')
+@section('title', 'Delivery records & adjustment history')
+@section('section', 'Delivery records & adjustment history')
 @section('react-page', 'inventory-history')

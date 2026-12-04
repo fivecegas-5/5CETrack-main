@@ -168,6 +168,32 @@ class CreditAndSalesImportTest extends TestCase
         $this->assertSame(2, FuelCreditPayment::where('fuel_credit_agreement_id', $agreement->id)->count());
     }
 
+    public function test_cancelled_credit_agreement_lists_its_cancellation_reason(): void
+    {
+        [$branch, $manager, , $nozzle] = $this->station();
+        $customer = FuelCreditCustomer::create([
+            'branch_id' => $branch->id,
+            'name' => 'Cancellation Reason Customer',
+            'created_by' => $manager->id,
+        ]);
+        $agreementResponse = $this->actingAs($manager)->postJson(route('api.credit.agreements.store'), [
+            'fuel_credit_customer_id' => $customer->id,
+            'fuel_nozzle_id' => $nozzle->id,
+            'liters' => 5,
+            'monthly_payment_amount' => 100,
+            'first_due_date' => today()->addMonthNoOverflow()->toDateString(),
+        ])->assertCreated();
+        $agreement = FuelCreditAgreement::findOrFail($agreementResponse->json('data.id'));
+        $reason = 'Agreement was created against the wrong customer.';
+
+        $this->postJson(route('api.credit.agreements.void', $agreement), ['reason' => $reason])
+            ->assertOk();
+        $this->getJson(route('api.credit.agreements.index'))
+            ->assertOk()
+            ->assertJsonPath('data.data.0.status', 'cancelled')
+            ->assertJsonPath('data.data.0.cancellation_reason', $reason);
+    }
+
     public function test_staff_can_record_credit_sales_from_sales_flow_and_workspace_separates_credit_transactions(): void
     {
         [$branch, $manager, $tank, $nozzle] = $this->station();
@@ -202,6 +228,13 @@ class CreditAndSalesImportTest extends TestCase
             ->assertJsonPath('credit_sales.0.tank', $tank->code)
             ->assertJsonPath('credit_sales.0.balance', 478)
             ->assertJsonPath('pagination.credit_sales.total', 1);
+
+        $sale = FuelSale::where('receipt_number', 'CREDIT-RECEIPT-1')->firstOrFail();
+        $sale->update(['status' => 'voided', 'void_reason' => 'Duplicate credit sale record.']);
+        $this->getJson(route('api.workspace', ['per_page' => 10]))
+            ->assertOk()
+            ->assertJsonPath('credit_sales.0.status', 'voided')
+            ->assertJsonPath('credit_sales.0.void_reason', 'Duplicate credit sale record.');
     }
 
     public function test_credit_records_and_private_documents_are_branch_scoped(): void
@@ -436,10 +469,10 @@ class CreditAndSalesImportTest extends TestCase
             'liters' => 19,
             'receipt_number' => 'TXN001-EDIT',
             'payment_method' => 'cash',
-            'edit_reason' => 'Attempted edit',
+            'reason' => 'Attempted edit',
         ])->assertForbidden();
         $this->actingAs($owner)->post(route('sales.void', $sale), [
-            'void_reason' => 'Attempted void',
+            'reason' => 'Attempted void',
         ])->assertForbidden();
         $this->assertSame('20.000', $sale->fresh()->liters);
         $this->assertSame(980.0, (float) $tank->movements()->sum('signed_quantity_liters'));

@@ -642,13 +642,28 @@ td strong { color: #344255; font-weight: 700; }
 }
 
 .theme-dark > header {
-    border-color: #334155;
-    background-color: rgb(15 23 42 / 92%);
+    border-color: #174f91;
+    color: #fff;
+    background: linear-gradient(112deg, #c91f31 0%, #6a3568 55%, #174f91 100%);
+}
+
+.theme-dark > header [class~="text-slate-400"] {
+    color: rgb(255 255 255 / 78%);
+}
+
+.theme-dark > header [class~="text-slate-800"] {
+    color: #fff;
 }
 
 .theme-dark [class~="bg-white"],
 .theme-dark [class*="bg-white/"] {
     background-color: #1e293b;
+}
+
+.theme-dark thead th {
+    border-color: #334155;
+    color: #f1f5f9;
+    background-color: #1e3a5f;
 }
 
 .theme-dark [class~="bg-slate-50"],
