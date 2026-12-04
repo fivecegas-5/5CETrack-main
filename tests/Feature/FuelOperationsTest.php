@@ -4,6 +4,11 @@ namespace Tests\Feature;
 
 use App\Enums\UserRole;
 use App\Models\Branch;
+use App\Models\FuelCreditAgreement;
+use App\Models\FuelCreditCustomer;
+use App\Models\FuelCreditInstallment;
+use App\Models\FuelCreditPayment;
+use App\Models\FuelCreditPaymentAllocation;
 use App\Models\FuelDelivery;
 use App\Models\FuelNozzle;
 use App\Models\FuelPrice;
@@ -12,8 +17,13 @@ use App\Models\FuelPump;
 use App\Models\FuelSale;
 use App\Models\FuelTank;
 use App\Models\InventoryMovement;
+use App\Models\NozzleReading;
+use App\Models\SalesImportBatch;
+use App\Models\SalesImportRow;
 use App\Models\Shift;
 use App\Models\StockAdjustment;
+use App\Models\TankCalibrationPoint;
+use App\Models\TankReading;
 use App\Models\User;
 use App\Services\InventoryLedger;
 use Database\Seeders\FuelProductSeeder;
@@ -23,6 +33,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Session\TokenMismatchException;
 use Tests\TestCase;
 
@@ -1070,7 +1081,11 @@ class FuelOperationsTest extends TestCase
     public function test_owner_can_delete_unused_pumps_and_tanks_without_removing_audit_history(): void
     {
         [$branch] = $this->branches();
-        $manager = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
+        $manager = User::factory()->create([
+            'role' => UserRole::Owner,
+            'branch_id' => $branch->id,
+            'password' => 'admin-password',
+        ]);
         $product = FuelProduct::create(['name' => 'Regular']);
         $tank = FuelTank::create([
             'branch_id' => $branch->id,
@@ -1102,7 +1117,7 @@ class FuelOperationsTest extends TestCase
             'subject_id' => $pump->id,
         ]);
 
-        $this->delete(route('setup.tanks.destroy', $tank))->assertRedirect();
+        $this->delete(route('setup.tanks.destroy', $tank), ['current_password' => 'admin-password'])->assertRedirect();
         $this->assertDatabaseMissing('fuel_tanks', ['id' => $tank->id]);
         $this->assertDatabaseMissing('inventory_movements', ['fuel_tank_id' => $tank->id]);
         $this->assertDatabaseHas('audit_logs', [
@@ -1124,7 +1139,7 @@ class FuelOperationsTest extends TestCase
             'recorded_by' => $manager->id,
             'occurred_at' => now(),
         ]);
-        $this->delete(route('setup.tanks.destroy', $tankWithOpeningStock))->assertRedirect();
+        $this->delete(route('setup.tanks.destroy', $tankWithOpeningStock), ['current_password' => 'admin-password'])->assertRedirect();
         $this->assertDatabaseMissing('fuel_tanks', ['id' => $tankWithOpeningStock->id]);
         $this->assertDatabaseMissing('inventory_movements', ['fuel_tank_id' => $tankWithOpeningStock->id]);
 
@@ -1150,9 +1165,276 @@ class FuelOperationsTest extends TestCase
             'recorded_by' => $manager->id,
             'occurred_at' => now(),
         ]);
-        $this->delete(route('setup.tanks.destroy', $tankWithHistory))
-            ->assertSessionHasErrors('tank');
-        $this->assertDatabaseHas('fuel_tanks', ['id' => $tankWithHistory->id]);
+        $this->delete(route('setup.tanks.destroy', $tankWithHistory), ['current_password' => 'admin-password'])
+            ->assertRedirect();
+        $this->assertDatabaseMissing('fuel_tanks', ['id' => $tankWithHistory->id]);
+        $this->assertDatabaseMissing('inventory_movements', ['fuel_tank_id' => $tankWithHistory->id]);
+    }
+
+    public function test_tank_deletion_cascades_through_operational_records_and_keeps_audits_and_open_shifts(): void
+    {
+        Storage::fake('local');
+        [$branch, $otherBranch] = $this->branches();
+        $owner = User::factory()->create([
+            'role' => UserRole::Owner,
+            'branch_id' => $branch->id,
+            'password' => 'admin-password',
+        ]);
+        [$tank, $nozzle, $product] = $this->stationEquipment($branch);
+        [$otherTank] = $this->stationEquipment($otherBranch);
+        $price = FuelPrice::create([
+            'branch_id' => $branch->id,
+            'fuel_product_id' => $product->id,
+            'price_per_liter' => 60,
+            'effective_from' => now()->subHour(),
+            'set_by' => $owner->id,
+        ]);
+        $otherTank->inventoryMovements()->create([
+            'branch_id' => $otherBranch->id,
+            'fuel_tank_id' => $otherTank->id,
+            'movement_type' => 'opening_balance',
+            'signed_quantity_liters' => 50,
+            'recorded_by' => $owner->id,
+            'occurred_at' => now(),
+        ]);
+
+        $shift = Shift::create([
+            'branch_id' => $branch->id,
+            'opened_by' => $owner->id,
+            'opened_at' => now()->subHour(),
+            'status' => 'open',
+        ]);
+        TankReading::create([
+            'shift_id' => $shift->id,
+            'fuel_tank_id' => $tank->id,
+            'reading_type' => 'opening',
+            'measured_liters' => 100,
+            'recorded_by' => $owner->id,
+            'recorded_at' => now()->subHour(),
+        ]);
+        NozzleReading::create([
+            'shift_id' => $shift->id,
+            'fuel_nozzle_id' => $nozzle->id,
+            'reading_type' => 'opening',
+            'meter_reading' => 500,
+            'recorded_by' => $owner->id,
+            'recorded_at' => now()->subHour(),
+        ]);
+        $closedShift = Shift::create([
+            'branch_id' => $branch->id,
+            'opened_by' => $owner->id,
+            'closed_by' => $owner->id,
+            'opened_at' => now()->subDays(2),
+            'closed_at' => now()->subDay(),
+            'status' => 'closed',
+            'closing_summary' => [
+                'nozzles' => [$nozzle->id => ['variance_liters' => 0]],
+                'tanks' => [$tank->id => ['variance_liters' => 0]],
+            ],
+        ]);
+        TankReading::create([
+            'shift_id' => $closedShift->id,
+            'fuel_tank_id' => $tank->id,
+            'reading_type' => 'closing',
+            'measured_liters' => 100,
+            'recorded_by' => $owner->id,
+            'recorded_at' => now()->subDay(),
+        ]);
+        NozzleReading::create([
+            'shift_id' => $closedShift->id,
+            'fuel_nozzle_id' => $nozzle->id,
+            'reading_type' => 'closing',
+            'meter_reading' => 510,
+            'recorded_by' => $owner->id,
+            'recorded_at' => now()->subDay(),
+        ]);
+
+        $batchPath = 'sales-imports/tank-delete.csv';
+        Storage::disk('local')->put($batchPath, 'receipt,liters');
+        $batch = SalesImportBatch::create([
+            'branch_id' => $branch->id,
+            'imported_by' => $owner->id,
+            'original_filename' => 'tank-delete.csv',
+            'file_path' => $batchPath,
+            'content_sha256' => hash('sha256', 'tank-delete-batch'),
+            'status' => 'imported',
+            'row_count' => 1,
+            'valid_row_count' => 1,
+            'invalid_row_count' => 0,
+            'imported_at' => now(),
+        ]);
+        $sale = FuelSale::create([
+            'branch_id' => $branch->id,
+            'fuel_nozzle_id' => $nozzle->id,
+            'fuel_product_id' => $product->id,
+            'shift_id' => $shift->id,
+            'fuel_price_id' => $price->id,
+            'sales_import_batch_id' => $batch->id,
+            'receipt_number' => 'DELETE-TANK-SALE',
+            'liters' => 10,
+            'price_per_liter' => 60,
+            'total_amount' => 600,
+            'sold_at' => now(),
+            'recorded_by' => $owner->id,
+        ]);
+        $sale->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'movement_type' => 'sale',
+            'signed_quantity_liters' => -10,
+            'recorded_by' => $owner->id,
+            'occurred_at' => now(),
+        ]);
+        $importRow = SalesImportRow::create([
+            'sales_import_batch_id' => $batch->id,
+            'row_number' => 1,
+            'source_transaction_id' => 'DELETE-TANK-SALE',
+            'sold_at' => now(),
+            'nozzle_code' => $nozzle->code,
+            'liters' => 10,
+            'fuel_sale_id' => $sale->id,
+        ]);
+
+        $deliveryPath = 'fuel-deliveries/tank-delete.pdf';
+        Storage::disk('local')->put($deliveryPath, 'delivery');
+        $delivery = FuelDelivery::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'delivered_liters' => 20,
+            'cost_per_liter' => 50,
+            'total_cost' => 1000,
+            'received_at' => now(),
+            'recorded_by' => $owner->id,
+            'status' => 'approved',
+            'invoice_path' => $deliveryPath,
+        ]);
+        $delivery->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'movement_type' => 'delivery',
+            'signed_quantity_liters' => 20,
+            'recorded_by' => $owner->id,
+            'occurred_at' => now(),
+        ]);
+        $adjustment = StockAdjustment::create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'quantity_change_liters' => -1,
+            'reason' => 'test adjustment',
+            'status' => 'approved',
+            'requested_by' => $owner->id,
+        ]);
+        $adjustment->inventoryMovements()->create([
+            'branch_id' => $branch->id,
+            'fuel_tank_id' => $tank->id,
+            'movement_type' => 'adjustment',
+            'signed_quantity_liters' => -1,
+            'recorded_by' => $owner->id,
+            'occurred_at' => now(),
+        ]);
+        TankCalibrationPoint::create([
+            'fuel_tank_id' => $tank->id,
+            'dip_cm' => 1,
+            'volume_liters' => 10,
+        ]);
+
+        $customer = FuelCreditCustomer::create([
+            'branch_id' => $branch->id,
+            'name' => 'Retained customer',
+            'created_by' => $owner->id,
+        ]);
+        $agreementPath = 'fuel-credit-agreements/tank-delete.pdf';
+        Storage::disk('local')->put($agreementPath, 'agreement');
+        $agreement = FuelCreditAgreement::create([
+            'branch_id' => $branch->id,
+            'fuel_credit_customer_id' => $customer->id,
+            'fuel_sale_id' => $sale->id,
+            'fuel_nozzle_id' => $nozzle->id,
+            'fuel_product_id' => $product->id,
+            'liters' => 10,
+            'price_per_liter' => 60,
+            'principal_amount' => 600,
+            'monthly_payment_amount' => 200,
+            'first_due_date' => now()->toDateString(),
+            'agreement_file_path' => $agreementPath,
+            'recorded_by' => $owner->id,
+        ]);
+        $installment = FuelCreditInstallment::create([
+            'fuel_credit_agreement_id' => $agreement->id,
+            'installment_number' => 1,
+            'due_date' => now()->toDateString(),
+            'amount_due' => 200,
+        ]);
+        $payment = FuelCreditPayment::create([
+            'fuel_credit_agreement_id' => $agreement->id,
+            'recorded_by' => $owner->id,
+            'amount' => 100,
+            'paid_at' => now(),
+        ]);
+        $allocation = FuelCreditPaymentAllocation::create([
+            'fuel_credit_payment_id' => $payment->id,
+            'fuel_credit_installment_id' => $installment->id,
+            'amount' => 100,
+        ]);
+
+        $this->actingAs($owner)->delete(route('setup.tanks.destroy', $tank), [
+            'current_password' => 'incorrect-password',
+        ])->assertSessionHasErrors('current_password');
+        $this->assertDatabaseHas('fuel_tanks', ['id' => $tank->id]);
+        $this->assertDatabaseHas('fuel_sales', ['id' => $sale->id]);
+        $this->assertTrue(Storage::disk('local')->exists($deliveryPath));
+        $this->assertTrue(Storage::disk('local')->exists($agreementPath));
+
+        $this->delete(route('setup.tanks.destroy', $tank), [
+            'current_password' => 'admin-password',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        foreach ([
+            ['fuel_tanks', ['id' => $tank->id]],
+            ['fuel_nozzles', ['id' => $nozzle->id]],
+            ['fuel_sales', ['id' => $sale->id]],
+            ['fuel_deliveries', ['id' => $delivery->id]],
+            ['stock_adjustments', ['id' => $adjustment->id]],
+            ['tank_readings', ['shift_id' => $shift->id, 'fuel_tank_id' => $tank->id]],
+            ['nozzle_readings', ['shift_id' => $shift->id, 'fuel_nozzle_id' => $nozzle->id]],
+            ['tank_calibration_points', ['fuel_tank_id' => $tank->id]],
+            ['inventory_movements', ['fuel_tank_id' => $tank->id]],
+            ['fuel_credit_agreements', ['id' => $agreement->id]],
+            ['fuel_credit_installments', ['id' => $installment->id]],
+            ['fuel_credit_payments', ['id' => $payment->id]],
+            ['fuel_credit_payment_allocations', ['id' => $allocation->id]],
+            ['sales_import_rows', ['id' => $importRow->id]],
+            ['sales_import_batches', ['id' => $batch->id]],
+        ] as [$table, $criteria]) {
+            $this->assertDatabaseMissing($table, $criteria);
+        }
+
+        $this->assertDatabaseHas('fuel_products', ['id' => $product->id]);
+        $this->assertDatabaseHas('fuel_prices', ['id' => $price->id]);
+        $this->assertDatabaseHas('fuel_credit_customers', ['id' => $customer->id]);
+        $this->assertDatabaseHas('fuel_tanks', ['id' => $otherTank->id]);
+        $this->assertDatabaseHas('inventory_movements', ['fuel_tank_id' => $otherTank->id]);
+        $this->assertDatabaseHas('shifts', ['id' => $shift->id, 'status' => 'open']);
+        $this->assertSame(
+            ['nozzles' => [], 'tanks' => []],
+            $closedShift->fresh()->closing_summary,
+        );
+        $this->assertFalse(Storage::disk('local')->exists($batchPath));
+        $this->assertFalse(Storage::disk('local')->exists($deliveryPath));
+        $this->assertFalse(Storage::disk('local')->exists($agreementPath));
+
+        $audit = \App\Models\AuditLog::query()
+            ->where('action', 'fuel-tank.deleted')
+            ->where('subject_id', $tank->id)
+            ->firstOrFail();
+        $this->assertSame(1, $audit->after['deleted_related_records']['fuel_sales']);
+        $this->assertSame(1, $audit->after['deleted_related_records']['fuel_credit_agreements']);
+
+        $this->postJson(route('api.shifts.close', $shift), [
+            'closing_tank_readings' => [],
+            'closing_nozzle_readings' => [],
+        ])->assertOk();
+        $this->assertDatabaseHas('shifts', ['id' => $shift->id, 'status' => 'closed']);
     }
 
     public function test_manager_can_update_tank_capacity_and_reconcile_stock_without_rewriting_opening_balance(): void
@@ -1687,31 +1969,78 @@ class FuelOperationsTest extends TestCase
         $this->assertTrue($tankProduct->fresh()->is_active);
     }
 
-    public function test_owner_can_delete_unused_fuel_products_but_not_products_with_history(): void
+    public function test_global_owner_can_delete_products_across_branches_after_password_confirmation(): void
     {
-        $branch = Branch::create(['code' => 'manaoag', 'name' => 'Manaoag']);
-        $owner = User::factory()->create(['role' => UserRole::Owner, 'branch_id' => $branch->id]);
-        $unusedProduct = FuelProduct::create(['name' => 'Unused test fuel']);
-        $usedProduct = FuelProduct::create(['name' => 'Tank-linked test fuel']);
-        FuelTank::create([
+        [$branch, $otherBranch] = $this->branches();
+        $owner = User::factory()->create([
+            'role' => UserRole::Owner,
+            'branch_id' => null,
+            'password' => 'admin-password',
+        ]);
+        $product = FuelProduct::create(['name' => 'Global delete fuel']);
+        $otherProduct = FuelProduct::create(['name' => 'Unrelated fuel']);
+        $tankIds = [];
+        $priceIds = [];
+
+        foreach ([$branch, $otherBranch] as $index => $stationBranch) {
+            $tank = FuelTank::create([
+                'branch_id' => $stationBranch->id,
+                'fuel_product_id' => $product->id,
+                'code' => "GLOBAL-DELETE-{$index}",
+                'capacity_liters' => 5000,
+            ]);
+            $pump = FuelPump::create([
+                'branch_id' => $stationBranch->id,
+                'code' => "GLOBAL-PUMP-{$index}",
+            ]);
+            FuelNozzle::create([
+                'branch_id' => $stationBranch->id,
+                'fuel_pump_id' => $pump->id,
+                'fuel_tank_id' => $tank->id,
+                'code' => "GLOBAL-NOZZLE-{$index}",
+            ]);
+            $tankIds[] = $tank->id;
+            $price = FuelPrice::create([
+                'branch_id' => $stationBranch->id,
+                'fuel_product_id' => $product->id,
+                'price_per_liter' => 60,
+                'effective_from' => now()->subHours($index + 1),
+                'set_by' => $owner->id,
+            ]);
+            $priceIds[] = $price->id;
+        }
+        $unrelatedTank = FuelTank::create([
             'branch_id' => $branch->id,
-            'fuel_product_id' => $usedProduct->id,
-            'code' => 'T-DELETE-GUARD',
+            'fuel_product_id' => $otherProduct->id,
+            'code' => 'UNRELATED-KEEP',
             'capacity_liters' => 5000,
         ]);
 
-        $this->actingAs($owner)->delete(route('setup.products.destroy', $unusedProduct))
-            ->assertRedirect();
-        $this->assertDatabaseMissing('fuel_products', ['id' => $unusedProduct->id]);
+        $this->actingAs($owner)->delete(route('setup.products.destroy', $product), [
+            'current_password' => 'incorrect-password',
+        ])->assertSessionHasErrors('current_password');
+        $this->assertDatabaseHas('fuel_products', ['id' => $product->id]);
+        $this->assertDatabaseHas('fuel_tanks', ['id' => $tankIds[0]]);
+        $this->assertDatabaseHas('fuel_prices', ['id' => $priceIds[0]]);
+
+        $this->delete(route('setup.products.destroy', $product), [
+            'current_password' => 'admin-password',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('fuel_products', ['id' => $product->id]);
+        foreach ($tankIds as $tankId) {
+            $this->assertDatabaseMissing('fuel_tanks', ['id' => $tankId]);
+        }
+        foreach ($priceIds as $priceId) {
+            $this->assertDatabaseMissing('fuel_prices', ['id' => $priceId]);
+        }
+        $this->assertDatabaseHas('fuel_products', ['id' => $otherProduct->id]);
+        $this->assertDatabaseHas('fuel_tanks', ['id' => $unrelatedTank->id]);
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'fuel-product.deleted',
             'subject_type' => FuelProduct::class,
-            'subject_id' => $unusedProduct->id,
+            'subject_id' => $product->id,
         ]);
-
-        $this->actingAs($owner)->delete(route('setup.products.destroy', $usedProduct))
-            ->assertSessionHasErrors('product');
-        $this->assertDatabaseHas('fuel_products', ['id' => $usedProduct->id]);
     }
 
     public function test_manager_can_reject_delivery_and_adjustment_without_moving_stock(): void

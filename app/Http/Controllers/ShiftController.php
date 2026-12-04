@@ -133,11 +133,11 @@ class ShiftController extends Controller
         abort_unless($request->user()->canAccessBranch((int) $shift->branch_id), 404);
         $data = $request->validate([
             'notes' => ['nullable', 'string', 'max:2000'],
-            'closing_tank_readings' => ['required', 'array', 'min:1'],
+            'closing_tank_readings' => ['present', 'array'],
             'closing_tank_readings.*.fuel_tank_id' => ['required', 'integer', 'distinct'],
             'closing_tank_readings.*.measured_liters' => ['required', 'numeric', 'gte:0'],
             'closing_tank_readings.*.dip_cm' => ['nullable', 'numeric', 'gte:0'],
-            'closing_nozzle_readings' => ['required', 'array', 'min:1'],
+            'closing_nozzle_readings' => ['present', 'array'],
             'closing_nozzle_readings.*.fuel_nozzle_id' => ['required', 'integer', 'distinct'],
             'closing_nozzle_readings.*.meter_reading' => ['required', 'numeric', 'gte:0'],
         ]);

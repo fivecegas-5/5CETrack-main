@@ -5,18 +5,16 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\ResolvesBranchContext;
 use App\Models\AuditLog;
 use App\Models\Branch;
-use App\Models\FuelCreditAgreement;
 use App\Models\FuelNozzle;
 use App\Models\FuelPrice;
 use App\Models\FuelProduct;
 use App\Models\FuelPump;
 use App\Models\FuelTank;
 use App\Models\InventoryMovement;
-use App\Models\NozzleReading;
 use App\Models\Shift;
 use App\Models\StockAdjustment;
-use App\Models\TankReading;
 use App\Models\User;
+use App\Services\FuelAssetDeletionService;
 use App\Services\InventoryLedger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -79,6 +77,7 @@ class SetupController extends Controller
             'pumps' => $pumps,
             'setupData' => [
                 'activeBranchId' => $activeBranchId,
+                'canDeleteProducts' => $request->user()->isOwner() && $request->user()->branch_id === null,
                 'branches' => $allBranches->map(fn (Branch $branch) => [
                     'id' => $branch->id,
                     'name' => $branch->name,
@@ -267,26 +266,19 @@ class SetupController extends Controller
         return back()->with('success', 'Fuel type status updated. Historical transactions were retained.');
     }
 
-    public function destroyProduct(Request $request, FuelProduct $product): RedirectResponse
+    public function destroyProduct(
+        Request $request,
+        FuelProduct $product,
+        FuelAssetDeletionService $deletionService,
+    ): RedirectResponse
     {
-        DB::transaction(function () use ($request, $product): void {
-            $lockedProduct = FuelProduct::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
-            $hasHistory = $lockedProduct->fuelTanks()->exists()
-                || $lockedProduct->prices()->exists()
-                || $lockedProduct->sales()->exists()
-                || FuelCreditAgreement::query()->where('fuel_product_id', $lockedProduct->id)->exists();
+        abort_unless($request->user()->isOwner() && $request->user()->branch_id === null, 403);
+        $request->validate(['current_password' => ['required', 'string', 'current_password']]);
+        $filesRemoved = $deletionService->deleteProduct($request->user(), $product);
 
-            if ($hasHistory) {
-                throw ValidationException::withMessages([
-                    'product' => 'This fuel product has linked station or transaction history. Archive it instead of deleting it.',
-                ]);
-            }
-
-            $this->audit($request, 'fuel-product.deleted', $lockedProduct, $lockedProduct->getAttributes(), null);
-            $lockedProduct->delete();
-        });
-
-        return back()->with('success', 'Fuel product permanently deleted.');
+        return $filesRemoved
+            ? back()->with('success', 'Fuel product and all linked records were permanently deleted.')
+            : back()->withErrors(['deletion' => 'Fuel product and linked records were deleted, but some attached files could not be removed. Contact support.']);
     }
 
     public function updateTankStatus(Request $request, FuelTank $tank): RedirectResponse
@@ -327,52 +319,19 @@ class SetupController extends Controller
         return back()->with('success', 'Tank status updated.');
     }
 
-    public function destroyTank(Request $request, FuelTank $tank): RedirectResponse
+    public function destroyTank(
+        Request $request,
+        FuelTank $tank,
+        FuelAssetDeletionService $deletionService,
+    ): RedirectResponse
     {
         $tank = FuelTank::visibleTo($request->user())->whereKey($tank->id)->firstOrFail();
+        $request->validate(['current_password' => ['required', 'string', 'current_password']]);
+        $filesRemoved = $deletionService->deleteTank($request->user(), $tank);
 
-        DB::transaction(function () use ($request, $tank): void {
-            $this->assertNoOpenShift((int) $tank->branch_id);
-            $lockedTank = FuelTank::query()->whereKey($tank->id)->lockForUpdate()->firstOrFail();
-            $nozzleIds = $lockedTank->nozzles()->pluck('id');
-            $history = [];
-            if ($lockedTank->movements()->where('movement_type', '!=', 'opening_balance')->exists()) {
-                $history[] = 'inventory movements';
-            }
-            if ($lockedTank->deliveries()->exists()) {
-                $history[] = 'deliveries';
-            }
-            if (StockAdjustment::query()->where('fuel_tank_id', $lockedTank->id)->exists()) {
-                $history[] = 'stock adjustments';
-            }
-            if ($lockedTank->calibrationPoints()->exists()) {
-                $history[] = 'calibration data';
-            }
-            if (TankReading::query()->where('fuel_tank_id', $lockedTank->id)->exists()) {
-                $history[] = 'shift tank readings';
-            }
-            if ($lockedTank->nozzles()->whereHas('sales')->exists()) {
-                $history[] = 'sales through a connected nozzle';
-            }
-            if (NozzleReading::query()->whereIn('fuel_nozzle_id', $nozzleIds)->exists()) {
-                $history[] = 'shift nozzle readings';
-            }
-
-            if ($history !== []) {
-                throw ValidationException::withMessages([
-                    'tank' => 'Cannot delete this tank because it has linked '.implode(', ', $history).'. Archive it to preserve those records.',
-                ]);
-            }
-
-            $this->audit($request, 'fuel-tank.deleted', $lockedTank, $lockedTank->getAttributes(), null);
-            $lockedTank->movements()
-                ->where('movement_type', 'opening_balance')
-                ->delete();
-            $lockedTank->nozzles()->delete();
-            $lockedTank->delete();
-        });
-
-        return back()->with('success', 'Tank and unused connected nozzles permanently deleted.');
+        return $filesRemoved
+            ? back()->with('success', 'Tank, connected nozzles, and all linked records were permanently deleted.')
+            : back()->withErrors(['deletion' => 'Tank and linked records were deleted, but some attached files could not be removed. Contact support.']);
     }
 
     public function updatePumpStatus(Request $request, FuelPump $pump): RedirectResponse

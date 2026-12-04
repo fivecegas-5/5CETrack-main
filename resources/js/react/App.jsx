@@ -521,6 +521,7 @@ function SetupPage({ data, activeBranchId, status, error, page }) {
     const [deletingProductId, setDeletingProductId] = useState(null);
     const [deletingPumpId, setDeletingPumpId] = useState(null);
     const [deletingTankId, setDeletingTankId] = useState(null);
+    const [deletePasswordTarget, setDeletePasswordTarget] = useState(null);
     const [addingPump, setAddingPump] = useState(false);
     const [addingNozzle, setAddingNozzle] = useState(false);
     const formatLiters = (value) => `${new Intl.NumberFormat('en-PH', { maximumFractionDigits: 3 }).format(value)} L`;
@@ -630,7 +631,7 @@ function SetupPage({ data, activeBranchId, status, error, page }) {
                 </Panel>
             </div>
             }
-            {isTankPage && <Panel title="Configured tanks" subtitle="Edit measured stock with a reason; archived tanks and their movement history are retained.">
+            {isTankPage && <Panel title="Configured tanks" subtitle="Edit measured stock with a reason, or permanently delete a tank and its linked records after admin password confirmation.">
                 <DataTable headers={['Tank', 'Fuel · Branch', 'Current stock', 'Status', 'Actions']}>
                     {data.tanks.map((tank) => (
                         <tr key={tank.id}>
@@ -678,17 +679,18 @@ function SetupPage({ data, activeBranchId, status, error, page }) {
             </SetupEditModal>}
             {isTankPage && deletingTank && <SetupEditModal onClose={() => setDeletingTankId(null)} title={`Delete tank ${deletingTank.code}?`}>
                 <div className="grid gap-5">
-                    <p className="text-sm leading-6 text-slate-600">This permanently removes the tank, its opening-stock entry, and any connected nozzles only when there are no sales, deliveries, adjustments, shift readings, or calibration records. Tanks with operational history must be archived so those records remain auditable.</p>
+                    <p className="text-sm leading-6 text-slate-600">This permanently removes the tank, its nozzles, all linked sales and credit agreements/payments, deliveries and invoices, stock adjustments, inventory movements, shift readings, calibration records, and attached credit documents. The shift, fuel product, and customer profile remain. A deletion audit entry will be kept. This cannot be undone.</p>
                     <div className="flex flex-wrap justify-end gap-2">
                         <button className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setDeletingTankId(null)} type="button">Cancel</button>
-                        <ServerForm action={`/setup/tanks/${deletingTank.id}`} method="DELETE">
-                            <SetupActionButton kind="delete" label="Delete tank" type="submit" />
-                        </ServerForm>
+                        <SetupActionButton kind="delete" label="Continue" onClick={() => {
+                            setDeletingTankId(null);
+                            setDeletePasswordTarget({ type: 'tank', id: deletingTank.id, label: deletingTank.code });
+                        }} />
                     </div>
                 </div>
             </SetupEditModal>}
             {isProductPage && <div>
-                <Panel title="Fuel products" subtitle="Archive products to keep their history. Only products with no linked records can be deleted.">
+                <Panel title="Fuel products" subtitle="Deleting a product permanently removes its linked records after admin password confirmation.">
                     <ServerForm action="/setup/products" className="grid gap-3 p-5 sm:grid-cols-[1fr_auto]">
                         <Field label="New fuel product"><Input name="name" placeholder="Fuel product name" required /></Field>
                         <div className="flex items-end"><Button type="submit">Add fuel</Button></div>
@@ -704,7 +706,9 @@ function SetupPage({ data, activeBranchId, status, error, page }) {
                                     <input name="is_active" type="hidden" value={product.isActive ? '0' : '1'} />
                                     <SetupActionButton kind={product.isActive ? 'archive' : 'activate'} label={product.isActive ? 'Archive' : 'Restore'} type="submit" />
                                 </ServerForm>
-                                <SetupActionButton kind="delete" label="Delete" onClick={() => setDeletingProductId(product.id)} />
+                                {data.canDeleteProducts
+                                    ? <SetupActionButton kind="delete" label="Delete" onClick={() => setDeletingProductId(product.id)} />
+                                    : <span className="text-xs font-semibold text-slate-500" title="Only a global owner can delete a fuel product across branches">Global owner only</span>}
                             </div>
                         </div>)}
                     </div>
@@ -712,14 +716,39 @@ function SetupPage({ data, activeBranchId, status, error, page }) {
             </div>}
             {isProductPage && deletingProduct && <SetupEditModal onClose={() => setDeletingProductId(null)} title={`Delete ${deletingProduct.name}?`}>
                 <div className="grid gap-5">
-                    <p className="text-sm leading-6 text-slate-600">This permanently removes the fuel type. Products linked to tanks, prices, sales, or credit agreements cannot be deleted; archive those products to preserve history.</p>
+                    <p className="text-sm leading-6 text-slate-600">This permanently removes this fuel type across all branches, including its tanks and nozzles, price history, sales, credit agreements, installments and payments, deliveries and invoices, adjustments, inventory movements, shift readings, calibration records, related import rows, and attached documents. Customer profiles, branches, shifts, unrelated import batches, and deletion audit entries remain. This cannot be undone.</p>
                     <div className="flex flex-wrap justify-end gap-2">
                         <button className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => setDeletingProductId(null)} type="button">Cancel</button>
-                        <ServerForm action={`/setup/products/${deletingProduct.id}`} method="DELETE">
-                            <SetupActionButton kind="delete" label="Delete fuel product" type="submit" />
-                        </ServerForm>
+                        <SetupActionButton kind="delete" label="Continue" onClick={() => {
+                            setDeletingProductId(null);
+                            setDeletePasswordTarget({ type: 'product', id: deletingProduct.id, label: deletingProduct.name });
+                        }} />
                     </div>
                 </div>
+            </SetupEditModal>}
+            {deletePasswordTarget && <SetupEditModal onClose={() => setDeletePasswordTarget(null)} title={`Confirm permanent deletion · ${deletePasswordTarget.label}`}>
+                <ServerForm
+                    action={deletePasswordTarget.type === 'tank'
+                        ? `/setup/tanks/${deletePasswordTarget.id}`
+                        : `/setup/products/${deletePasswordTarget.id}`}
+                    className="grid gap-5"
+                    method="DELETE"
+                >
+                    <p className="text-sm leading-6 text-slate-600">Enter your current admin password to permanently delete this item and its linked records. This action cannot be undone.</p>
+                    <Field label="Admin password">
+                        <Input autoComplete="current-password" name="current_password" required type="password" />
+                    </Field>
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <button className="min-h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50" onClick={() => {
+                            const target = deletePasswordTarget;
+                            setDeletePasswordTarget(null);
+                            target.type === 'tank'
+                                ? setDeletingTankId(target.id)
+                                : setDeletingProductId(target.id);
+                        }} type="button">Back</button>
+                        <SetupActionButton kind="delete" label="Delete permanently" type="submit" />
+                    </div>
+                </ServerForm>
             </SetupEditModal>}
             {isSetupHome && addingPump && <SetupEditModal onClose={() => setAddingPump(false)} title="Add pump">
                 <ServerForm action="/setup/pumps" className="grid gap-4 sm:grid-cols-2">
