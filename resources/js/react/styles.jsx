@@ -735,8 +735,8 @@ td strong { color: #344255; font-weight: 700; }
     --system-box-stroke: #526078;
     --comic-background-gradient: linear-gradient(90deg, #0b2745 0%, #0b2745 38%, #17223b 50%, #35182b 72%, #800915 100%);
     --comic-column-primary: #171f35;
-    --comic-column-secondary: #35182b;
-    --comic-column-highlight: #541426;
+    --comic-column-secondary: #3A506B;
+    --comic-column-highlight: #3A506B;
     --comic-column-border: #526078;
     --comic-text-primary: #fff;
     --comic-text-secondary: #b8c4d9;
@@ -781,6 +781,8 @@ td strong { color: #344255; font-weight: 700; }
 
 .theme-comic [class~="bg-rose-50"],
 .theme-comic [class*="bg-rose-50/"],
+.theme-comic [class~="bg-rose-100"],
+.theme-comic [class*="bg-rose-100/"],
 .theme-comic [class*="hover:bg-slate-"]:hover {
     background-color: var(--comic-column-highlight);
 }

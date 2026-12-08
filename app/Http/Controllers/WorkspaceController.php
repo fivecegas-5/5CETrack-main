@@ -82,7 +82,7 @@ class WorkspaceController extends Controller
         $creditSales = FuelSale::query()
             ->whereIn('branch_id', $branchIds)
             ->where('payment_method', 'credit')
-            ->with(['branch', 'fuelProduct', 'nozzle.pump', 'nozzle.tank', 'recorder', 'creditAgreement.customer', 'creditAgreement.payments'])
+            ->with(['branch', 'fuelProduct', 'nozzle.pump', 'nozzle.tank', 'recorder', 'creditAgreement.customer', 'creditAgreement.payments', 'creditAgreement.nextPendingInstallment'])
             ->latest('sold_at')
             ->orderByDesc('id')
             ->paginate($pageSize, ['*'], 'credit_sales_page');
@@ -272,6 +272,9 @@ class WorkspaceController extends Controller
                     'customer' => $agreement?->customer?->name ?? 'Credit customer',
                     'agreement_reference' => $agreement?->agreement_reference,
                     'balance' => $agreement ? max(0, (float) $agreement->principal_amount - $paid) : null,
+                    'pending_payment_date' => $agreement?->status === 'active'
+                        ? $agreement->nextPendingInstallment?->due_date?->toDateString()
+                        : null,
                 ];
             })->values(),
             'deliveries' => $deliveries->getCollection()->map(fn (FuelDelivery $delivery): array => [

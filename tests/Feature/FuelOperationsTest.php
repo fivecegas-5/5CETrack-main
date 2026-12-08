@@ -2025,7 +2025,7 @@ class FuelOperationsTest extends TestCase
 
         $this->delete(route('setup.products.destroy', $product), [
             'current_password' => 'admin-password',
-        ])->assertRedirect()->assertSessionHas('success');
+        ])->assertRedirect(route('setup.products.index'))->assertSessionHas('success');
 
         $this->assertDatabaseMissing('fuel_products', ['id' => $product->id]);
         foreach ($tankIds as $tankId) {
@@ -2255,11 +2255,11 @@ class FuelOperationsTest extends TestCase
             'name' => 'Updated Staff',
             'email' => 'updated-staff@example.test',
             'role' => 'staff',
-            'branch_id' => $branch->id,
             'password' => 'generated-reset-password',
         ])->assertRedirect(route('users.index'));
         $this->assertSame('Updated Staff', $staff->fresh()->name);
         $this->assertSame('updated-staff@example.test', $staff->fresh()->email);
+        $this->assertSame($branch->id, $staff->fresh()->branch_id);
         $this->assertTrue(Hash::check('generated-reset-password', $staff->fresh()->password));
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'user.updated',

@@ -30,6 +30,7 @@ class FuelCreditAgreement extends Model
         'agreement_original_name',
         'agreement_mime_type',
         'agreement_size_bytes',
+        'archived_at',
         'recorded_by',
     ];
 
@@ -41,6 +42,7 @@ class FuelCreditAgreement extends Model
             'principal_amount' => 'decimal:2',
             'monthly_payment_amount' => 'decimal:2',
             'first_due_date' => 'date',
+            'archived_at' => 'datetime',
         ];
     }
 
@@ -77,7 +79,7 @@ class FuelCreditAgreement extends Model
     public function nextPendingInstallment(): HasOne
     {
         return $this->hasOne(FuelCreditInstallment::class)
-            ->where('status', '!=', 'paid')
+            ->whereIn('status', ['pending', 'partial'])
             ->oldest('due_date')
             ->oldest('installment_number');
     }

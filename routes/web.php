@@ -173,6 +173,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             ->name('api.credit.agreements.show');
         Route::post('/api/credit/agreements/{agreement}/void', [FuelCreditController::class, 'voidAgreement'])
             ->name('api.credit.agreements.void');
+        Route::post('/api/credit/agreements/{agreement}/archive', [FuelCreditController::class, 'archiveAgreement'])
+            ->name('api.credit.agreements.archive');
         Route::post('/api/credit/agreements/{agreement}/payments', [FuelCreditController::class, 'storePayment'])
             ->name('api.credit.payments.store');
         Route::post('/api/credit/payments/{payment}/void', [FuelCreditController::class, 'voidPayment'])

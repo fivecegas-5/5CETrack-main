@@ -341,6 +341,7 @@ class FuelCreditController extends Controller
 
         $agreements = FuelCreditAgreement::query()
             ->where('branch_id', $branchId)
+            ->whereNull('archived_at')
             ->when(isset($data['status']), fn (Builder $query) => $query->where('status', $data['status']))
             ->whereHas(
                 'customer',
@@ -374,7 +375,8 @@ class FuelCreditController extends Controller
             'liters' => ['required', 'numeric', 'gt:0', 'max:100000'],
             'receipt_number' => ['nullable', 'string', 'max:100'],
             'sold_at' => ['nullable', 'date', 'before_or_equal:now'],
-            'monthly_payment_amount' => ['required', 'numeric', 'gt:0', 'max:1000000000'],
+            'term_months' => ['required_without:monthly_payment_amount', 'nullable', 'integer', 'between:1,12'],
+            'monthly_payment_amount' => ['required_without:term_months', 'nullable', 'numeric', 'gt:0', 'max:1000000000'],
             'first_due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],
             'agreement_reference' => ['nullable', 'string', 'max:100'],
             'agreement' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
@@ -448,12 +450,33 @@ class FuelCreditController extends Controller
                 $ledger->assertBalanceWithinCapacity($tank, -$liters);
                 $unitCost = $ledger->weightedAverageCost($tank);
                 $amount = round($liters * (float) $price->price_per_liter, 2);
-                $monthlyPayment = round((float) $data['monthly_payment_amount'], 2);
-                $installmentCount = (int) ceil($amount / $monthlyPayment);
-                if ($installmentCount < 1 || $installmentCount > 600) {
-                    throw ValidationException::withMessages([
-                        'monthly_payment_amount' => 'The payment schedule must not exceed 600 monthly installments.',
-                    ]);
+                $totalCents = (int) round($amount * 100);
+                if (isset($data['term_months'])) {
+                    $installmentCount = (int) $data['term_months'];
+                    if ($totalCents < $installmentCount) {
+                        throw ValidationException::withMessages([
+                            'term_months' => 'The sale total is too small for the selected number of monthly installments.',
+                        ]);
+                    }
+                    $baseInstallmentCents = intdiv($totalCents, $installmentCount);
+                    $extraInstallmentCents = $totalCents % $installmentCount;
+                    $monthlyPayment = round($amount / $installmentCount, 2);
+                } else {
+                    $monthlyPaymentCents = (int) round((float) $data['monthly_payment_amount'] * 100);
+                    if ($monthlyPaymentCents < 1) {
+                        throw ValidationException::withMessages([
+                            'monthly_payment_amount' => 'The monthly payment must be at least ₱0.01.',
+                        ]);
+                    }
+                    $installmentCount = (int) ceil($totalCents / $monthlyPaymentCents);
+                    if ($installmentCount < 1 || $installmentCount > 600) {
+                        throw ValidationException::withMessages([
+                            'monthly_payment_amount' => 'The payment schedule must not exceed 600 monthly installments.',
+                        ]);
+                    }
+                    $baseInstallmentCents = $monthlyPaymentCents;
+                    $extraInstallmentCents = 0;
+                    $monthlyPayment = $monthlyPaymentCents / 100;
                 }
 
                 $sale = FuelSale::create([
@@ -509,11 +532,12 @@ class FuelCreditController extends Controller
                     ]);
                 }
 
-                $remainingCents = (int) round($amount * 100);
-                $monthlyCents = (int) round($monthlyPayment * 100);
+                $remainingCents = $totalCents;
                 $dueDate = Carbon::parse($data['first_due_date']);
                 for ($number = 1; $remainingCents > 0; $number++) {
-                    $installmentCents = min($monthlyCents, $remainingCents);
+                    $installmentCents = isset($data['term_months'])
+                        ? $baseInstallmentCents + ($number <= $extraInstallmentCents ? 1 : 0)
+                        : min($baseInstallmentCents, $remainingCents);
                     FuelCreditInstallment::create([
                         'fuel_credit_agreement_id' => $agreement->id,
                         'installment_number' => $number,
@@ -531,6 +555,7 @@ class FuelCreditController extends Controller
                     'fuel_sale_id' => $sale->id,
                     'principal_amount' => $amount,
                     'monthly_payment_amount' => $monthlyPayment,
+                    'term_months' => isset($data['term_months']) ? $installmentCount : null,
                     'installment_count' => $installmentCount,
                 ]);
 
@@ -626,7 +651,8 @@ class FuelCreditController extends Controller
     {
         abort_unless($request->user()->canAccessBranch((int) $agreement->branch_id), 404);
         $data = $request->validate([
-            'amount' => ['required', 'numeric', 'gt:0', 'max:1000000000'],
+            'amount' => ['required_without:installments_count', 'nullable', 'numeric', 'gt:0', 'max:1000000000'],
+            'installments_count' => ['required_without:amount', 'nullable', 'integer', 'between:1,600'],
             'paid_at' => ['required', 'date', 'before_or_equal:now'],
             'payment_method' => ['nullable', Rule::in(['cash', 'card', 'ewallet', 'bank_transfer', 'other'])],
             'reference' => ['nullable', 'string', 'max:100'],
@@ -640,7 +666,34 @@ class FuelCreditController extends Controller
                 ->firstOrFail();
             abort_unless($lockedAgreement->status === 'active', 409, 'This credit agreement is already paid.');
 
-            $amountCents = (int) round((float) $data['amount'] * 100);
+            $installments = $lockedAgreement->installments()
+                ->where('status', '!=', 'paid')
+                ->orderBy('due_date')
+                ->orderBy('installment_number')
+                ->lockForUpdate()
+                ->get();
+            if (isset($data['installments_count'])) {
+                $installmentsCount = (int) $data['installments_count'];
+                if ($installments->count() < $installmentsCount) {
+                    throw ValidationException::withMessages([
+                        'installments_count' => 'The selected number exceeds the remaining installments.',
+                    ]);
+                }
+                $amountCents = $installments->take($installmentsCount)->sum(
+                    fn (FuelCreditInstallment $installment): int => max(
+                        0,
+                        (int) round((float) $installment->amount_due * 100)
+                            - (int) round((float) $installment->amount_paid * 100),
+                    ),
+                );
+                if ($amountCents < 1) {
+                    throw ValidationException::withMessages([
+                        'installments_count' => 'The selected installments have no outstanding balance.',
+                    ]);
+                }
+            } else {
+                $amountCents = (int) round((float) $data['amount'] * 100);
+            }
             $paidCents = (int) round(
                 (float) $lockedAgreement->payments()->where('status', 'posted')->sum('amount') * 100,
             );
@@ -662,13 +715,6 @@ class FuelCreditController extends Controller
             ]);
 
             $remainingCents = $amountCents;
-            $installments = $lockedAgreement->installments()
-                ->where('status', '!=', 'paid')
-                ->orderBy('due_date')
-                ->orderBy('installment_number')
-                ->lockForUpdate()
-                ->get();
-
             foreach ($installments as $installment) {
                 if ($remainingCents <= 0) {
                     break;
@@ -775,6 +821,30 @@ class FuelCreditController extends Controller
         return response()->json(['message' => 'Agreement cancelled and the fuel sale was reversed in the inventory ledger.']);
     }
 
+    public function archiveAgreement(Request $request, FuelCreditAgreement $agreement): JsonResponse
+    {
+        abort_unless($request->user()->canAccessBranch((int) $agreement->branch_id), 404);
+
+        DB::transaction(function () use ($request, $agreement): void {
+            $lockedAgreement = FuelCreditAgreement::query()->whereKey($agreement->id)->lockForUpdate()->firstOrFail();
+            abort_if($lockedAgreement->archived_at !== null, 409, 'This agreement is already archived.');
+            abort_unless(
+                in_array($lockedAgreement->status, ['paid', 'cancelled'], true),
+                409,
+                'Only paid or cancelled agreements can be removed from the credit list.',
+            );
+
+            $before = $lockedAgreement->getAttributes();
+            $lockedAgreement->update(['archived_at' => now()]);
+
+            $this->audit($request->user(), (int) $lockedAgreement->branch_id, 'fuel-credit.agreement.archived', $lockedAgreement, $before, [
+                ...$lockedAgreement->getAttributes(),
+            ]);
+        });
+
+        return response()->json(['message' => 'Agreement removed from the credit list. Its sale, payments, and audit history were preserved.']);
+    }
+
     public function voidPayment(Request $request, FuelCreditPayment $payment): JsonResponse
     {
         $agreement = $payment->agreement;
@@ -840,7 +910,7 @@ class FuelCreditController extends Controller
     {
         $paidCents = (int) round((float) ($agreement->paid_amount ?? 0) * 100);
         $principalCents = (int) round((float) $agreement->principal_amount * 100);
-        $next = $agreement->nextPendingInstallment;
+        $next = $agreement->status === 'active' ? $agreement->nextPendingInstallment : null;
 
         return [
             'id' => $agreement->id,
@@ -852,6 +922,7 @@ class FuelCreditController extends Controller
             'value_borrowed' => (float) $agreement->principal_amount,
             'balance' => round(max(0, $principalCents - $paidCents) / 100, 2),
             'monthly_payment_amount' => (float) $agreement->monthly_payment_amount,
+            'term_months' => $agreement->relationLoaded('installments') ? $agreement->installments->count() : null,
             'pending_payment_date' => $next?->due_date?->toDateString(),
             'pending_payment_amount' => $next
                 ? round(max(0, (float) $next->amount_due - (float) $next->amount_paid), 2)
@@ -874,6 +945,8 @@ class FuelCreditController extends Controller
             'created_at' => $agreement->created_at,
             'cancellation_reason' => $agreement->sale?->void_reason,
             'can_cancel' => $agreement->status === 'active' && $paidCents === 0,
+            'can_archive' => in_array($agreement->status, ['paid', 'cancelled'], true)
+                && $agreement->archived_at === null,
             'payments' => $agreement->relationLoaded('payments')
                 ? $agreement->payments->map(fn (FuelCreditPayment $payment): array => [
                     'id' => $payment->id,

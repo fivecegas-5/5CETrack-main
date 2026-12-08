@@ -25,8 +25,6 @@
         data-setup-data="@yield('react-data', '{}')"
         data-workspace-url="{{ route('api.workspace') }}"
         data-credit-customers-url="{{ route('api.credit.customers.index') }}"
-        data-credit-customers-export-url="{{ route('api.credit.customers.export') }}"
-        data-credit-customers-xlsx-export-url="{{ route('api.credit.customers.export.xlsx') }}"
         data-credit-agreements-url="{{ route('api.credit.agreements.index') }}"
         data-credit-payments-url="{{ url('/api/credit/payments') }}"
         data-reports-summary-url="{{ route('api.reports.summary') }}"

@@ -8,6 +8,10 @@ const liters = (value) => `${Number(value ?? 0).toLocaleString('en-PH', { maximu
 const dateTime = (value) => value
     ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
     : '—';
+const dateOnly = (value) => value
+    ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`))
+    : '—';
+const repaymentTerms = Array.from({ length: 12 }, (_, index) => index + 1);
 const fuelOrder = (name) => {
     const normalized = name.toLowerCase();
     if (normalized.includes('unleaded')) return 0;
@@ -780,6 +784,7 @@ function Transactions({ data, isOwner }) {
                                 <div><p className="text-[11px] font-semibold text-slate-500">Liters</p><p className="mt-1 text-xs text-slate-700">{liters(sale.liters)}</p></div>
                                 <div><p className="text-[11px] font-semibold text-slate-500">Amount</p><p className="mt-1 text-xs font-bold text-slate-800">{money(sale.amount)}</p></div>
                                 <div><p className="text-[11px] font-semibold text-slate-500">Balance</p><p className="mt-1 text-xs text-slate-700">{sale.balance === null ? '—' : money(sale.balance)}</p></div>
+                                <div><p className="text-[11px] font-semibold text-slate-500">Monthly due date</p><p className="mt-1 text-xs text-slate-700">{dateOnly(sale.pending_payment_date)}</p></div>
                             </div>
                             {sale.void_reason && <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
                                 <p className="text-xs font-semibold text-slate-500">Void reason</p>
@@ -793,7 +798,7 @@ function Transactions({ data, isOwner }) {
                         {!filteredCreditSales.length && <p className="py-8 text-center text-sm text-slate-500">{hasSearchQuery ? 'No credit sales match your search on this page.' : 'No credit sales recorded.'}</p>}
                     </div>
                     <div className="hidden lg:block">
-                        <Table headers={['Customer', 'Fuel', 'Branch · pump/nozzle/tank', 'Date & time', 'Liters', 'Amount', 'Balance', 'Status / reason']}>
+                        <Table headers={['Customer', 'Fuel', 'Branch · pump/nozzle/tank', 'Date & time', 'Liters', 'Amount', 'Balance', 'Monthly due date', 'Status / reason']}>
                             {filteredCreditSales.map((sale) => <tr key={sale.id}>
                                 <td className="px-4 py-3"><strong>{sale.customer}</strong>{sale.agreement_reference && <small className="mt-1 block text-xs text-slate-500">{sale.agreement_reference}</small>}</td>
                                 <td className="px-4 py-3">{sale.fuel}</td>
@@ -802,9 +807,10 @@ function Transactions({ data, isOwner }) {
                                 <td className="px-4 py-3">{liters(sale.liters)}</td>
                                 <td className="px-4 py-3 font-semibold">{money(sale.amount)}</td>
                                 <td className="px-4 py-3">{sale.balance === null ? '—' : money(sale.balance)}</td>
+                                <td className="whitespace-nowrap px-4 py-3">{dateOnly(sale.pending_payment_date)}</td>
                                 <td className="px-4 py-3"><div className="grid min-w-0 justify-items-start gap-1"><Status>{sale.status}</Status>{sale.void_reason && <p className="max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">Void reason: {sale.void_reason}</p>}{sale.correction_reason && <p className="max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">Correction reason: {sale.correction_reason}</p>}</div></td>
                             </tr>)}
-                            {!filteredCreditSales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="8">{hasSearchQuery ? 'No credit sales match your search on this page.' : 'No credit sales recorded.'}</td></tr>}
+                            {!filteredCreditSales.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan="9">{hasSearchQuery ? 'No credit sales match your search on this page.' : 'No credit sales recorded.'}</td></tr>}
                         </Table>
                     </div>
                     <PageNavigation editablePage pagination={data.pagination.credit_sales} parameter="credit_sales_page" showSinglePage />
@@ -820,6 +826,7 @@ function Sales({ data, root }) {
     const [selectedNozzleId, setSelectedNozzleId] = useState('');
     const [litersInput, setLitersInput] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('');
+    const [termMonths, setTermMonths] = useState('6');
     const [customers, setCustomers] = useState([]);
     const [customersError, setCustomersError] = useState('');
     const [saleError, setSaleError] = useState('');
@@ -837,7 +844,10 @@ function Sales({ data, root }) {
     const pricePerLiter = selectedNozzle
         ? data.prices.find((price) => price.branch_id === selectedPump?.branch_id && price.product_id === selectedNozzle.fuel_product_id)?.price_per_liter ?? null
         : null;
-    const totalAmount = pricePerLiter === null ? null : Number(litersInput || 0) * pricePerLiter;
+    const totalAmount = pricePerLiter === null ? null : Math.round(Number(litersInput || 0) * pricePerLiter * 100) / 100;
+    const estimatedMonthlyPayment = totalAmount === null
+        ? null
+        : Math.round(totalAmount / Number(termMonths) * 100) / 100;
 
     useEffect(() => {
         let cancelled = false;
@@ -876,6 +886,7 @@ function Sales({ data, root }) {
             setSelectedNozzleId('');
             setLitersInput('');
             setPaymentMethod('');
+            setTermMonths('6');
         } catch (error) {
             setSaleError(error.message);
         } finally {
@@ -905,7 +916,7 @@ function Sales({ data, root }) {
                             setSelectedNozzleId(nextNozzles.length === 1 ? String(nextNozzles[0].id) : '');
                         }} required value={selectedPumpId}><option value="">Choose pump</option>{availablePumps.map((pump) => <option key={pump.id} value={pump.id}>{pump.label || pump.code} · {pump.code}</option>)}</Select></Field>
                         <Field label="Nozzle"><Select disabled={!selectedPumpId} name="fuel_nozzle_id" onChange={(event) => setSelectedNozzleId(event.target.value)} required value={selectedNozzleId}><option value="">{selectedPumpId ? 'Choose nozzle' : 'Choose pump first'}</option>{pumpNozzles.map((nozzle) => <option key={nozzle.id} value={nozzle.id}>{nozzle.code} · {nozzle.fuel}</option>)}</Select></Field>
-                        <Field label="Tank ID"><Input aria-label="Connected tank ID" readOnly value={selectedNozzle?.tank ?? ''} placeholder="Selected nozzle tank" /></Field>
+                        <Field label="Connected tank"><span className="flex min-h-10 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">{selectedNozzle?.tank ?? 'Choose a nozzle to see its tank'}</span></Field>
                         <Field label="Liters dispensed"><Input max="100000" min="0.001" name="liters" onChange={(event) => setLitersInput(event.target.value)} required step="0.001" type="number" value={litersInput} /></Field>
                         <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 md:col-span-2">
                             <div><p className="text-xs font-semibold text-slate-500">Price per liter</p><p className="mt-1 font-bold text-slate-900">{pricePerLiter === null ? 'Select nozzle' : `${money(pricePerLiter)} / L`}</p></div>
@@ -915,8 +926,12 @@ function Sales({ data, root }) {
                         {paymentMethod && <Field label="Receipt number"><Input maxLength="100" name="receipt_number" placeholder="Optional" /></Field>}
                         {paymentMethod === 'credit' && <>
                             <Field label="Credit customer"><Select disabled={!activeCustomers.length} name="fuel_credit_customer_id" required><option value="">{activeCustomers.length ? 'Choose customer' : 'No active customers registered'}</option>{activeCustomers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</Select></Field>
-                            <Field label="Monthly payment"><div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-semibold text-slate-500">₱</span><Input className="pl-8" min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></div></Field>
+                            <Field label="Months to pay"><Select name="term_months" onChange={(event) => setTermMonths(event.target.value)} required value={termMonths}>{repaymentTerms.map((month) => <option key={month} value={month}>{month} {month === 1 ? 'month' : 'months'}</option>)}</Select></Field>
                             <Field label="First due date"><Input defaultValue={localDateTime().slice(0, 10)} min={localDateTime().slice(0, 10)} name="first_due_date" required type="date" /></Field>
+                            <div className="grid gap-3 rounded-xl border border-rose-100 bg-rose-50/60 p-3 sm:grid-cols-2 md:col-span-2">
+                                <div><p className="text-xs font-semibold text-slate-600">Computed sale total</p><p className="mt-1 font-bold text-slate-900">{totalAmount === null ? '—' : money(totalAmount)}</p></div>
+                                <div><p className="text-xs font-semibold text-slate-600">Estimated monthly payment</p><p className="mt-1 font-extrabold text-slate-900">{estimatedMonthlyPayment === null ? '—' : money(estimatedMonthlyPayment)}</p><p className="mt-1 text-[11px] text-slate-500">Monthly installments are adjusted by centavos to match the total.</p></div>
+                            </div>
                             {customersError && <p className="text-sm text-rose-700 md:col-span-2" role="alert">Could not load credit customers: {customersError}</p>}
                             {!activeCustomers.length && !customersError && <p className="text-sm text-amber-700 md:col-span-2">Ask an owner to add an active credit customer using Credit customers &amp; payments.</p>}
                         </>}
@@ -1372,7 +1387,7 @@ function Reports({ data, root }) {
             <section aria-label="Sales report generation" className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div>
                     <h2 className="font-bold text-slate-900">Report options</h2>
-                    <p className="mt-1 text-sm text-slate-500">Customize report style, fuel type, and monthly or custom date range.</p>
+                    <p className="mt-1 text-sm text-slate-500">Customize the format, fuel type, and date range. Includes completed credit sales.</p>
                 </div>
                 <ActionButton className="min-h-10" onClick={() => setReportDialogOpen(true)} type="button">
                     <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v4h14v-4" /></svg>
@@ -1518,7 +1533,6 @@ function Users({ data, root }) {
                             <Form action={`/users/${member.id}`} className="grid gap-3" method="PUT">
                                 <Field label="Name"><Input defaultValue={member.name} name="name" required /></Field>
                                 <Field label="Email"><Input defaultValue={member.email} name="email" required type="email" /></Field>
-                                <Field label="Branch"><Select defaultValue={member.branch_id} name="branch_id" required>{data.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</Select></Field>
                                 <input name="role" type="hidden" value="staff" />
                                 <GeneratedPasswordField buttonLabel="Generate new password" id={`staff-password-${member.id}`} label="New password (optional)" onChange={(password) => setStaffPasswords((current) => ({ ...current, [member.id]: password }))} value={staffPasswords[member.id] ?? ''} />
                                 <ActionButton type="submit">Save staff changes</ActionButton>

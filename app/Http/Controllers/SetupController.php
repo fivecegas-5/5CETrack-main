@@ -277,8 +277,8 @@ class SetupController extends Controller
         $filesRemoved = $deletionService->deleteProduct($request->user(), $product);
 
         return $filesRemoved
-            ? back()->with('success', 'Fuel product and all linked records were permanently deleted.')
-            : back()->withErrors(['deletion' => 'Fuel product and linked records were deleted, but some attached files could not be removed. Contact support.']);
+            ? redirect()->route('setup.products.index')->with('success', 'Fuel product and all linked records were permanently deleted.')
+            : redirect()->route('setup.products.index')->withErrors(['deletion' => 'Fuel product and linked records were deleted, but some attached files could not be removed. Contact support.']);
     }
 
     public function updateTankStatus(Request $request, FuelTank $tank): RedirectResponse

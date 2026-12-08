@@ -2,6 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { requestJson } from './api.js';
 
 const money = (value) => `₱${Number(value ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const dateOnly = (value) => value
+    ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`))
+    : '—';
+const repaymentTerms = Array.from({ length: 12 }, (_, index) => index + 1);
 const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content ?? '';
 const localDateTime = () => {
     const now = new Date();
@@ -36,14 +40,65 @@ function Panel({ title, children, subtitle }) {
     return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><header className="border-b border-slate-100 px-5 py-4"><h2 className="font-bold text-slate-900">{title}</h2>{subtitle && <p className="mt-1 text-xs text-slate-500">{subtitle}</p>}</header>{children}</section>;
 }
 
+function installmentBalanceCents(installment) {
+    const balance = installment.balance ?? (Number(installment.amount_due) - Number(installment.amount_paid));
+    return Math.max(0, Math.round(Number(balance) * 100));
+}
+
+function InstallmentPaymentForm({ agreement, busy, onSubmit }) {
+    const unpaidInstallments = (agreement.installments ?? []).filter((installment) => (
+        installment.status !== 'paid' && installmentBalanceCents(installment) > 0
+    ));
+    const [installmentsCount, setInstallmentsCount] = useState(1);
+    const selectedCount = unpaidInstallments.length
+        ? Math.min(Math.max(installmentsCount, 1), unpaidInstallments.length)
+        : 0;
+    const selectedInstallments = unpaidInstallments.slice(0, selectedCount);
+    const amountCents = selectedInstallments.reduce((total, installment) => total + installmentBalanceCents(installment), 0);
+
+    return (
+        <div className="mx-4 mb-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:mx-5">
+            <div className="mb-3">
+                <h4 className="text-sm font-bold text-slate-900">Record a payment</h4>
+                <p className="mt-0.5 text-xs text-slate-500">Choose how many outstanding monthly installments to pay.</p>
+            </div>
+            <div aria-live="polite" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-100 bg-rose-50/70 px-4 py-3">
+                <div>
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">Computed payment total</p>
+                    <p className="mt-0.5 text-lg font-extrabold text-slate-900">{money(amountCents / 100)}</p>
+                </div>
+                <p className="text-xs text-slate-600">{selectedCount || 0} {selectedCount === 1 ? 'month' : 'months'} selected · remaining balances included</p>
+            </div>
+            <form className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" onSubmit={(event) => onSubmit(event, agreement.id)}>
+                <Field label="Months to pay">
+                    <Select disabled={!unpaidInstallments.length} name="installments_count" onChange={(event) => setInstallmentsCount(Number(event.target.value))} required value={selectedCount || ''}>
+                        {!unpaidInstallments.length && <option value="">No installments remaining</option>}
+                        {unpaidInstallments.map((installment, index) => <option key={installment.installment_number} value={index + 1}>
+                            Pay {index + 1} {index === 0 ? 'month' : 'months'} · through {dateOnly(installment.due_date)}
+                        </option>)}
+                    </Select>
+                </Field>
+                <Field label="Paid at"><Input defaultValue={localDateTime()} max={localDateTime()} name="paid_at" required type="datetime-local" /></Field>
+                <Field label="Method"><Select name="payment_method"><option value="">Unspecified</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></Select></Field>
+                <Field label="Reference"><Input name="reference" /></Field>
+                <div className="flex items-end"><Button className="w-full" disabled={busy || !unpaidInstallments.length} type="submit">Record payment</Button></div>
+            </form>
+        </div>
+    );
+}
+
 export function FuelCredit({ root, managementOnly = false }) {
     const [customers, setCustomers] = useState([]);
     const [agreements, setAgreements] = useState([]);
     const [pumps, setPumps] = useState([]);
     const [nozzles, setNozzles] = useState([]);
+    const [prices, setPrices] = useState([]);
     const [selectedPumpId, setSelectedPumpId] = useState('');
     const [selectedNozzleId, setSelectedNozzleId] = useState('');
+    const [agreementLiters, setAgreementLiters] = useState('');
+    const [agreementTermMonths, setAgreementTermMonths] = useState('6');
     const [cancellationAgreement, setCancellationAgreement] = useState(null);
+    const [archivingAgreement, setArchivingAgreement] = useState(null);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
@@ -58,6 +113,7 @@ export function FuelCredit({ root, managementOnly = false }) {
         setAgreements(agreementResponse.data?.data ?? []);
         setPumps(workspace.pumps.filter((pump) => pump.is_active
             && (!root.dataset.activeBranchId || String(pump.branch_id) === root.dataset.activeBranchId)));
+        setPrices(workspace.prices ?? []);
         setNozzles(workspace.pumps.flatMap((pump) => pump.nozzles
             .filter((nozzle) => pump.is_active && nozzle.is_active)
             .map((nozzle) => ({ ...nozzle, branch_id: pump.branch_id, branch: pump.branch, pump_id: pump.id, pump: pump.label || pump.code }))));
@@ -75,6 +131,7 @@ export function FuelCredit({ root, managementOnly = false }) {
             setAgreements(agreementResponse.data?.data ?? []);
             setPumps(workspace.pumps.filter((pump) => pump.is_active
                 && (!root.dataset.activeBranchId || String(pump.branch_id) === root.dataset.activeBranchId)));
+            setPrices(workspace.prices ?? []);
             setNozzles(workspace.pumps.flatMap((pump) => pump.nozzles
                 .filter((nozzle) => pump.is_active && nozzle.is_active)
                 .map((nozzle) => ({ ...nozzle, branch_id: pump.branch_id, branch: pump.branch, pump_id: pump.id, pump: pump.label || pump.code }))));
@@ -93,6 +150,17 @@ export function FuelCredit({ root, managementOnly = false }) {
     const pumpNozzles = useMemo(() => availableNozzles.filter((nozzle) => (
         String(nozzle.pump_id) === selectedPumpId
     )), [availableNozzles, selectedPumpId]);
+    const selectedAgreementNozzle = availableNozzles.find((nozzle) => String(nozzle.id) === selectedNozzleId);
+    const agreementPrice = selectedAgreementNozzle
+        ? prices.find((price) => String(price.branch_id) === String(selectedAgreementNozzle.branch_id)
+            && String(price.product_id) === String(selectedAgreementNozzle.fuel_product_id))?.price_per_liter
+        : null;
+    const agreementTotal = agreementPrice === null || agreementPrice === undefined || agreementLiters === ''
+        ? null
+        : Math.round(Number(agreementPrice) * Number(agreementLiters) * 100) / 100;
+    const estimatedMonthlyPayment = agreementTotal === null
+        ? null
+        : Math.round(agreementTotal / Number(agreementTermMonths) * 100) / 100;
 
     async function runAction(action, successMessage) {
         setBusy(true);
@@ -134,11 +202,12 @@ export function FuelCredit({ root, managementOnly = false }) {
         const body = new FormData(event.currentTarget);
         if (await runAction(
             () => requestJson(root.dataset.creditAgreementsUrl, { method: 'POST', body }),
-            'Agreement and installment schedule recorded.',
+            'Agreement and monthly installment schedule recorded.',
         )) {
             event.currentTarget.reset();
             setSelectedPumpId('');
             setSelectedNozzleId('');
+            setAgreementLiters('');
         }
     }
 
@@ -148,7 +217,7 @@ export function FuelCredit({ root, managementOnly = false }) {
         const payload = Object.fromEntries(body.entries());
         if (await runAction(
             () => submitJson(`${root.dataset.creditAgreementsUrl}/${agreementId}/payments`, 'POST', payload),
-            'Payment recorded and allocated to the oldest unpaid installments.',
+            'Payment recorded for the selected monthly installments.',
         )) event.currentTarget.reset();
     }
 
@@ -167,6 +236,14 @@ export function FuelCredit({ root, managementOnly = false }) {
             'Agreement cancelled and the inventory movement reversed.',
         );
         if (cancelled) setCancellationAgreement(null);
+    }
+
+    async function archiveAgreement() {
+        const archived = await runAction(
+            () => submitJson(`${root.dataset.creditAgreementsUrl}/${archivingAgreement.id}/archive`, 'POST', {}),
+            'Agreement removed from the credit list. Its transaction and payment history remain available.',
+        );
+        if (archived) setArchivingAgreement(null);
     }
 
     async function reversePayment(event, payment) {
@@ -216,7 +293,14 @@ export function FuelCredit({ root, managementOnly = false }) {
                         {availablePumps.length > 0 && !availableNozzles.length && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" role="status">
                             No active pump nozzles are configured for {root.dataset.branchName || 'this branch'}. <a className="font-bold underline" href="/setup">Open Station Setup to connect a nozzle to a tank.</a>
                         </div>}
-                        <div className="grid gap-3 sm:grid-cols-2"><Field label="Liters"><Input min="0.001" name="liters" required step="0.001" type="number" /></Field><Field label="Monthly payment"><div className="relative"><span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-semibold text-slate-500">₱</span><Input className="pl-8" min="0.01" name="monthly_payment_amount" required step="0.01" type="number" /></div></Field></div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <Field label="Liters"><Input min="0.001" name="liters" onChange={(event) => setAgreementLiters(event.target.value)} required step="0.001" type="number" value={agreementLiters} /></Field>
+                            <Field label="Months to pay"><Select name="term_months" onChange={(event) => setAgreementTermMonths(event.target.value)} required value={agreementTermMonths}>{repaymentTerms.map((month) => <option key={month} value={month}>{month} {month === 1 ? 'month' : 'months'}</option>)}</Select></Field>
+                        </div>
+                        <div className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
+                            <div><p className="text-xs font-semibold text-slate-500">Computed sale total</p><p className="mt-1 font-bold text-slate-900">{agreementTotal === null ? 'Select a nozzle and enter liters' : money(agreementTotal)}</p></div>
+                            <div><p className="text-xs font-semibold text-slate-500">Estimated monthly payment</p><p className="mt-1 font-extrabold text-slate-900">{estimatedMonthlyPayment === null ? '—' : money(estimatedMonthlyPayment)}</p><p className="mt-1 text-[11px] text-slate-500">Installments are adjusted by centavos to match the total exactly.</p></div>
+                        </div>
                         <Field label="First due date"><Input min={new Date().toISOString().slice(0, 10)} name="first_due_date" required type="date" /></Field>
                         <Button disabled={busy} type="submit">Create agreement</Button>
                     </form>
@@ -233,10 +317,6 @@ export function FuelCredit({ root, managementOnly = false }) {
                 </Panel>
             </div>}
             <Panel title="Customers" subtitle={`${customers.length} records`}>
-                <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-xs text-slate-500">Formatted customer spreadsheet with the same fields as the sales report export.</p>
-                    <a className="primary-gradient inline-flex min-h-10 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold !text-white transition hover:opacity-90 sm:ml-auto" href={root.dataset.creditCustomersXlsxExportUrl}>Export Excel</a>
-                </div>
                 <div className="grid gap-3 p-5">
                     {customers.map((customer) => <details className="rounded-xl border border-slate-200 p-4" key={customer.id}>
                         <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-3"><span><strong className="text-slate-900">{customer.name}</strong><small className="ml-2 text-slate-500">{customer.email || 'No email'} · {customer.phone || 'No phone'} · {customer.agreements_count} agreements</small></span><span className="text-xs font-bold">{customer.is_active ? 'Active' : 'Archived'}</span></summary>
@@ -256,48 +336,86 @@ export function FuelCredit({ root, managementOnly = false }) {
             <div className="mt-5">
                 <Panel title="Credit agreements" subtitle={`${agreements.length} records`}>
                     <div className="grid gap-4 p-5">
-                        {agreements.map((agreement) => <article className="rounded-xl border border-slate-200 p-4" key={agreement.id}>
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div><h3 className="font-bold text-slate-900">{agreement.customer.name} · {agreement.fuel}</h3><p className="mt-1 text-xs text-slate-500">{agreement.agreement_reference || `Agreement #${agreement.id}`} · {agreement.liters} L · {agreement.status}</p></div>
-                                <div className="text-right"><p className="font-extrabold text-slate-900">{money(agreement.balance)} due</p><p className="text-xs text-slate-500">Borrowed {money(agreement.value_borrowed)}</p></div>
+                        {agreements.map((agreement) => <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:border-rose-200 hover:shadow-md" key={agreement.id}>
+                            <div className="h-1 bg-gradient-to-r from-rose-800 via-rose-600 to-amber-400" />
+                            <div className="grid gap-4 p-4 sm:p-5 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center">
+                                <div className="flex min-w-0 items-start gap-3">
+                                    <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-rose-50 text-rose-700">
+                                        <svg className="size-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 7h18M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" /><path d="M7 15h4" /></svg>
+                                    </span>
+                                    <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <h3 className="font-bold text-slate-900">{agreement.customer.name}</h3>
+                                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">{agreement.fuel}</span>
+                                            <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold capitalize ${agreement.status === 'active' ? 'bg-emerald-50 text-emerald-700' : agreement.status === 'paid' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'}`}>{agreement.status}</span>
+                                        </div>
+                                        <p className="mt-1.5 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{agreement.agreement_reference || `Agreement #${agreement.id}`} <span className="mx-1 text-slate-300">·</span> {agreement.liters} L</p>
+                                    </div>
+                                </div>
+                                <div className="rounded-xl border border-rose-100 bg-rose-50/60 px-4 py-3 xl:min-w-56 xl:text-right">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">Outstanding balance</p>
+                                    <p className="mt-0.5 text-xl font-extrabold tracking-tight text-slate-900">{money(agreement.balance)}</p>
+                                    <p className="mt-1 text-xs text-slate-600">Borrowed {money(agreement.value_borrowed)}</p>
+                                    <p className="mt-1 text-xs font-medium text-slate-600">{agreement.pending_payment_date ? `Monthly due ${dateOnly(agreement.pending_payment_date)} · ${money(agreement.pending_payment_amount)}` : agreement.status === 'paid' ? 'Monthly payments complete' : 'No upcoming monthly payment'}</p>
+                                </div>
                             </div>
-                            {agreement.cancellation_reason && <div className="mt-3 min-w-0 rounded-lg bg-slate-50 p-3">
-                                <p className="text-xs font-semibold text-slate-500">Cancellation reason</p>
+                            {agreement.cancellation_reason && <div className="mx-4 mb-4 min-w-0 rounded-xl border border-amber-200 bg-amber-50/70 p-3 sm:mx-5">
+                                <p className="text-xs font-bold text-amber-800">Cancellation reason</p>
                                 <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{agreement.cancellation_reason}</p>
                             </div>}
-                            {agreement.status === 'active' && <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_auto]">
-                                <form className="grid gap-3 sm:grid-cols-4" onSubmit={(event) => recordPayment(event, agreement.id)}>
-                                    <Field label="Payment amount"><Input min="0.01" max={agreement.balance} name="amount" required step="0.01" type="number" /></Field>
-                                    <Field label="Paid at"><Input defaultValue={localDateTime()} max={localDateTime()} name="paid_at" required type="datetime-local" /></Field>
-                                    <Field label="Method"><Select name="payment_method"><option value="">Unspecified</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></Select></Field>
-                                    <Field label="Reference"><Input name="reference" /></Field>
-                                    <div className="flex items-end"><Button disabled={busy} type="submit">Record payment</Button></div>
-                                </form>
-                                {agreement.can_cancel && <button className="min-h-10 rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60" disabled={busy} onClick={() => setCancellationAgreement(agreement)} type="button">Cancel and reverse</button>}
-                            </div>}
-                            {!!agreement.payments?.length && <div className="mt-4 border-t border-slate-100 pt-4">
-                                <h4 className="mb-2 text-sm font-bold text-slate-800">Payment history</h4>
+                            {!!agreement.installments?.length && <details className="mx-4 mb-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:mx-5">
+                                <summary className="cursor-pointer text-sm font-bold text-slate-800">View monthly schedule · {agreement.term_months ?? agreement.installments.length} months</summary>
+                                <div className="mt-3 grid max-h-64 gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+                                    {agreement.installments.map((installment) => <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2" key={installment.installment_number}>
+                                        <div><p className="text-xs font-bold text-slate-800">Month {installment.installment_number} · {dateOnly(installment.due_date)}</p><p className="mt-0.5 text-[11px] capitalize text-slate-500">{installment.status} · {money(installment.balance ?? (Number(installment.amount_due) - Number(installment.amount_paid)))} remaining</p></div>
+                                        <p className="shrink-0 text-sm font-bold text-slate-900">{money(installment.amount_due)}</p>
+                                    </div>)}
+                                </div>
+                            </details>}
+                            {agreement.status === 'active' && <>
+                                <InstallmentPaymentForm agreement={agreement} busy={busy} onSubmit={recordPayment} />
+                                {agreement.can_cancel && <div className="mx-4 mb-4 border-t border-slate-200 px-1 pt-3 sm:mx-5">
+                                    <button className="min-h-9 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60" disabled={busy} onClick={() => setCancellationAgreement(agreement)} type="button">Cancel and reverse agreement</button>
+                                </div>}
+                            </>}
+                            {!!agreement.payments?.length && <div className="mt-4 border-t border-slate-100 px-4 pb-4 pt-4 sm:px-5">
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                    <h4 className="text-sm font-bold text-slate-900">Payment history</h4>
+                                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">{agreement.payments.length} {agreement.payments.length === 1 ? 'payment' : 'payments'}</span>
+                                </div>
                                 <div className="grid gap-3">
-                                    {agreement.payments.map((payment) => <div className="rounded-xl bg-slate-50 p-3" key={payment.id}>
+                                    {agreement.payments.map((payment) => <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4" key={payment.id}>
                                         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                                            <span className="font-bold text-slate-900">{money(payment.amount)} · {payment.payment_method || 'Unspecified'}</span>
-                                            <span className={payment.status === 'posted' ? 'font-bold text-emerald-700' : 'font-bold text-slate-500'}>{payment.status}</span>
+                                            <span className="font-bold text-slate-900">{money(payment.amount)} <span className="font-medium text-slate-400">·</span> {payment.payment_method || 'Unspecified'}</span>
+                                            <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold capitalize ${payment.status === 'posted' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>{payment.status}</span>
                                         </div>
                                         <p className="mt-1 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{payment.paid_at ? new Date(payment.paid_at).toLocaleString() : 'Date unavailable'}{payment.reference ? ` · Ref: ${payment.reference}` : ''}</p>
-                                        {payment.void_reason && <div className="mt-2 min-w-0 rounded-lg border border-slate-200 bg-white p-3">
-                                            <p className="text-xs font-semibold text-slate-500">Reversal reason</p>
+                                        {payment.void_reason && <div className="mt-3 min-w-0 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+                                            <p className="text-xs font-bold text-amber-800">Reversal reason</p>
                                             <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700 [overflow-wrap:anywhere]">{payment.void_reason}</p>
                                         </div>}
                                         {payment.can_void && <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => reversePayment(event, payment)}>
-                                            <Field label="Reversal reason"><Input name="reason" required /></Field>
+                                            <div className="w-full sm:max-w-sm"><Field label="Reversal reason"><Input name="reason" required /></Field></div>
                                             <Button disabled={busy} type="submit">Reverse payment</Button>
                                         </form>}
                                     </div>)}
                                 </div>
                             </div>}
-                            <div className="mt-3 text-xs text-slate-500">Payment records remain in the audit history. Posted payments can be reversed with a reason; the original entry is never deleted.</div>
+                            {agreement.can_archive && <div className="mx-4 mb-4 flex justify-end border-t border-slate-100 pt-3 sm:mx-5">
+                                <button className="min-h-9 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60" disabled={busy} onClick={() => setArchivingAgreement(agreement)} type="button">Delete agreement</button>
+                            </div>}
+                            <div className="mx-4 mb-4 flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs leading-5 text-slate-500 sm:mx-5">
+                                <svg aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-slate-400" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" /></svg>
+                                <p>Deleting a paid or cancelled agreement only removes it from this list. Its transaction and payment records remain in the audit history.</p>
+                            </div>
                         </article>)}
-                        {!agreements.length && <p className="py-5 text-center text-sm text-slate-500">No credit agreements found.</p>}
+                        {!agreements.length && <div className="grid justify-items-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-5 py-10 text-center">
+                            <span aria-hidden="true" className="grid size-11 place-items-center rounded-full bg-white text-slate-400 shadow-sm">
+                                <svg className="size-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24"><path d="M3 7h18M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" /><path d="M7 15h4" /></svg>
+                            </span>
+                            <p className="text-sm font-bold text-slate-800">No credit agreements yet</p>
+                            <p className="text-xs text-slate-500">Issued agreements will appear here with their balances and payment history.</p>
+                        </div>}
                     </div>
                 </Panel>
             </div>
@@ -316,6 +434,20 @@ export function FuelCredit({ root, managementOnly = false }) {
                             <Button className="!bg-rose-700 hover:!bg-rose-800" disabled={busy} type="submit">{busy ? 'Cancelling…' : 'Confirm cancellation'}</Button>
                         </div>
                     </form>
+                </section>
+            </div>}
+            {archivingAgreement && <div className="fixed inset-0 z-[100] grid place-items-center overflow-y-auto bg-slate-950/50 p-4" onMouseDown={(event) => {
+                if (event.target === event.currentTarget && !busy) setArchivingAgreement(null);
+            }}>
+                <section aria-labelledby="archive-agreement-title" aria-modal="true" className="my-auto w-full max-w-md rounded-2xl bg-white shadow-2xl" role="dialog">
+                    <header className="border-b border-slate-100 px-5 py-4">
+                        <h2 className="text-lg font-bold text-slate-900" id="archive-agreement-title">Delete this agreement from the list?</h2>
+                        <p className="mt-1 text-sm text-slate-500">The linked sale will remain in Transactions, and payment and audit records will be preserved. This will not reverse or delete any transaction.</p>
+                    </header>
+                    <div className="flex justify-end gap-2 p-5">
+                        <button className="min-h-10 rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50" disabled={busy} onClick={() => setArchivingAgreement(null)} type="button">Keep agreement</button>
+                        <Button className="!bg-rose-700 hover:!bg-rose-800" disabled={busy} onClick={archiveAgreement} type="button">{busy ? 'Deleting…' : 'Delete from credit list'}</Button>
+                    </div>
                 </section>
             </div>}
         </>

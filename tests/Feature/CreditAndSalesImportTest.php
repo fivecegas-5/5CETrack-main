@@ -109,7 +109,7 @@ class CreditAndSalesImportTest extends TestCase
             'fuel_credit_customer_id' => $customer['id'],
             'fuel_nozzle_id' => $nozzle->id,
             'liters' => '10',
-            'monthly_payment_amount' => '200',
+            'term_months' => 3,
             'first_due_date' => $firstDueDate,
             'agreement_reference' => 'AGR-100',
             'agreement' => UploadedFile::fake()->create('agreement.pdf', 20, 'application/pdf'),
@@ -117,8 +117,10 @@ class CreditAndSalesImportTest extends TestCase
             ->assertJsonPath('data.customer.name', 'Maria Customer')
             ->assertJsonPath('data.value_borrowed', 597.5)
             ->assertJsonPath('data.balance', 597.5)
-            ->assertJsonPath('data.pending_payment_amount', 200)
-            ->assertJsonPath('data.installments.2.amount_due', 197.5);
+            ->assertJsonPath('data.term_months', 3)
+            ->assertJsonPath('data.pending_payment_amount', 199.17)
+            ->assertJsonPath('data.pending_payment_date', $firstDueDate)
+            ->assertJsonPath('data.installments.2.amount_due', 199.16);
 
         $agreement = FuelCreditAgreement::firstOrFail();
         $this->assertSame(90.0, (float) $tank->movements()->sum('signed_quantity_liters'));
@@ -131,6 +133,24 @@ class CreditAndSalesImportTest extends TestCase
             'subject_id' => $agreement->id,
         ]);
 
+        $salesCsv = $this->get(route('api.reports.sales.csv', [
+            'from' => today()->toDateString(),
+            'to' => today()->toDateString(),
+        ]))->assertOk()->streamedContent();
+        $salesRows = array_map('str_getcsv', array_filter(explode("\n", trim($salesCsv))));
+        $this->assertSame('Payment method', $salesRows[0][8]);
+        $this->assertSame('credit', $salesRows[1][8]);
+        $this->assertSame('Total sales amount', $salesRows[2][0]);
+        $this->assertSame('597.50', $salesRows[2][7]);
+
+        $monthlyCsv = $this->get(route('api.reports.sales.monthly', [
+            'month' => now()->format('Y-m'),
+        ]))->assertOk()->streamedContent();
+        $monthlyRows = array_map('str_getcsv', array_filter(explode("\n", trim($monthlyCsv))));
+        $this->assertSame('credit', $monthlyRows[1][8]);
+        $this->assertSame('Total sales amount', $monthlyRows[2][0]);
+        $this->assertSame('597.50', $monthlyRows[2][7]);
+
         $this->postJson(route('api.credit.payments.store', $agreement), [
             'amount' => '250',
             'paid_at' => now()->toIso8601String(),
@@ -139,18 +159,24 @@ class CreditAndSalesImportTest extends TestCase
         ])->assertCreated();
 
         $agreement->refresh();
+        $secondDueDate = FuelCreditInstallment::query()
+            ->where('fuel_credit_agreement_id', $agreement->id)
+            ->where('installment_number', 2)
+            ->value('due_date')
+            ->toDateString();
         $this->assertSame('active', $agreement->status);
-        $this->assertSame('200.00', $agreement->installments()->where('installment_number', 1)->value('amount_paid'));
-        $this->assertSame('50.00', $agreement->installments()->where('installment_number', 2)->value('amount_paid'));
+        $this->assertSame('199.17', $agreement->installments()->where('installment_number', 1)->value('amount_paid'));
+        $this->assertSame('50.83', $agreement->installments()->where('installment_number', 2)->value('amount_paid'));
         $this->assertSame('347.50', number_format((float) $agreement->principal_amount - (float) $agreement->payments()->sum('amount'), 2, '.', ''));
 
         $this->getJson(route('api.credit.agreements.index'))
             ->assertOk()
             ->assertJsonPath('data.data.0.balance', 347.5)
-            ->assertJsonPath('data.data.0.pending_payment_amount', 150)
+            ->assertJsonPath('data.data.0.pending_payment_amount', 148.34)
+            ->assertJsonPath('data.data.0.pending_payment_date', $secondDueDate)
             ->assertJsonPath('data.data.0.installments.0.due_date', $firstDueDate)
-            ->assertJsonPath('data.data.0.installments.1.balance', 150)
-            ->assertJsonPath('data.data.0.installments.2.amount_due', 197.5);
+            ->assertJsonPath('data.data.0.installments.1.balance', 148.34)
+            ->assertJsonPath('data.data.0.installments.2.amount_due', 199.16);
         $this->get(route('api.credit.agreements.document', $agreement))
             ->assertOk();
 
@@ -166,6 +192,106 @@ class CreditAndSalesImportTest extends TestCase
         ])->assertCreated();
         $this->assertSame('paid', $agreement->fresh()->status);
         $this->assertSame(2, FuelCreditPayment::where('fuel_credit_agreement_id', $agreement->id)->count());
+    }
+
+    public function test_paid_agreement_can_be_archived_without_deleting_its_transaction_or_payment_history(): void
+    {
+        [, $manager, , $nozzle] = $this->station();
+        $customer = $this->actingAs($manager)->postJson(route('api.credit.customers.store'), [
+            'name' => 'Archive Test Customer',
+        ])->assertCreated()->json('data');
+
+        $agreement = $this->postJson(route('api.credit.agreements.store'), [
+            'fuel_credit_customer_id' => $customer['id'],
+            'fuel_nozzle_id' => $nozzle->id,
+            'liters' => 10,
+            'term_months' => 3,
+            'first_due_date' => today()->addMonthNoOverflow()->toDateString(),
+            'receipt_number' => 'ARC-001',
+        ])->assertCreated()->json('data');
+
+        $this->postJson(route('api.credit.agreements.archive', $agreement['id']))
+            ->assertConflict();
+        $this->assertNull(FuelCreditAgreement::findOrFail($agreement['id'])->archived_at);
+
+        $this->postJson(route('api.credit.payments.store', $agreement['id']), [
+            'amount' => 597.50,
+            'paid_at' => now()->toIso8601String(),
+            'payment_method' => 'cash',
+        ])->assertCreated();
+
+        $this->postJson(route('api.credit.agreements.archive', $agreement['id']))
+            ->assertOk()
+            ->assertJsonPath('message', 'Agreement removed from the credit list. Its sale, payments, and audit history were preserved.');
+
+        $this->assertNotNull(FuelCreditAgreement::findOrFail($agreement['id'])->archived_at);
+        $fuelAgreement = FuelCreditAgreement::findOrFail($agreement['id']);
+        $this->assertSame('completed', FuelSale::findOrFail($fuelAgreement->fuel_sale_id)->status);
+        $this->assertDatabaseHas('fuel_credit_payments', [
+            'fuel_credit_agreement_id' => $agreement['id'],
+            'status' => 'posted',
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'fuel-credit.agreement.archived',
+            'subject_id' => $agreement['id'],
+        ]);
+
+        $this->getJson(route('api.credit.agreements.index'))
+            ->assertOk()
+            ->assertJsonCount(0, 'data.data');
+
+        $salesCsv = $this->get(route('api.reports.sales.csv', [
+            'from' => today()->toDateString(),
+            'to' => today()->toDateString(),
+        ]))->assertOk()->streamedContent();
+        $this->assertStringContainsString('ARC-001', $salesCsv);
+        $this->assertStringContainsString('credit', $salesCsv);
+    }
+
+    public function test_payment_can_cover_selected_months_using_their_remaining_installment_balances(): void
+    {
+        [$branch, $manager, , $nozzle] = $this->station();
+        $customer = FuelCreditCustomer::create([
+            'branch_id' => $branch->id,
+            'name' => 'Selected Months Customer',
+            'created_by' => $manager->id,
+        ]);
+        $agreementResponse = $this->actingAs($manager)->postJson(route('api.credit.agreements.store'), [
+            'fuel_credit_customer_id' => $customer->id,
+            'fuel_nozzle_id' => $nozzle->id,
+            'liters' => 10,
+            'term_months' => 3,
+            'first_due_date' => today()->addMonthNoOverflow()->toDateString(),
+        ])->assertCreated()
+            ->assertJsonPath('data.installments.0.amount_due', 199.17)
+            ->assertJsonPath('data.installments.1.amount_due', 199.17)
+            ->assertJsonPath('data.installments.2.amount_due', 199.16);
+        $agreement = FuelCreditAgreement::findOrFail($agreementResponse->json('data.id'));
+
+        $paymentResponse = $this->postJson(route('api.credit.payments.store', $agreement), [
+            'installments_count' => 2,
+            'paid_at' => now()->toIso8601String(),
+            'payment_method' => 'cash',
+        ])->assertCreated();
+        $payment = FuelCreditPayment::findOrFail($paymentResponse->json('data.id'));
+
+        $this->assertSame('398.34', $payment->amount);
+        $this->assertSame('paid', $agreement->installments()->where('installment_number', 1)->value('status'));
+        $this->assertSame('paid', $agreement->installments()->where('installment_number', 2)->value('status'));
+        $this->assertSame('pending', $agreement->installments()->where('installment_number', 3)->value('status'));
+        $this->assertSame('199.16', $agreement->installments()->where('installment_number', 3)->value('amount_due'));
+
+        $this->postJson(route('api.credit.payments.store', $agreement), [
+            'installments_count' => 2,
+            'paid_at' => now()->toIso8601String(),
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('installments_count');
+
+        $this->postJson(route('api.credit.payments.store', $agreement), [
+            'installments_count' => 1,
+            'paid_at' => now()->toIso8601String(),
+        ])->assertCreated();
+        $this->assertSame('paid', $agreement->fresh()->status);
     }
 
     public function test_cancelled_credit_agreement_lists_its_cancellation_reason(): void
@@ -191,6 +317,7 @@ class CreditAndSalesImportTest extends TestCase
         $this->getJson(route('api.credit.agreements.index'))
             ->assertOk()
             ->assertJsonPath('data.data.0.status', 'cancelled')
+            ->assertJsonPath('data.data.0.pending_payment_date', null)
             ->assertJsonPath('data.data.0.cancellation_reason', $reason);
     }
 
@@ -227,6 +354,7 @@ class CreditAndSalesImportTest extends TestCase
             ->assertJsonPath('credit_sales.0.receipt', 'CREDIT-RECEIPT-1')
             ->assertJsonPath('credit_sales.0.tank', $tank->code)
             ->assertJsonPath('credit_sales.0.balance', 478)
+            ->assertJsonPath('credit_sales.0.pending_payment_date', today()->toDateString())
             ->assertJsonPath('pagination.credit_sales.total', 1);
 
         $sale = FuelSale::where('receipt_number', 'CREDIT-RECEIPT-1')->firstOrFail();
