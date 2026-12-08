@@ -154,6 +154,13 @@ class CreditAndSalesImportTest extends TestCase
         $this->postJson(route('api.credit.payments.store', $agreement), [
             'amount' => '250',
             'paid_at' => now()->toIso8601String(),
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method');
+        $this->assertSame(0, FuelCreditPayment::where('fuel_credit_agreement_id', $agreement->id)->count());
+
+        $this->postJson(route('api.credit.payments.store', $agreement), [
+            'amount' => '250',
+            'paid_at' => now()->toIso8601String(),
             'payment_method' => 'cash',
             'reference' => 'PAY-1',
         ])->assertCreated();
@@ -183,12 +190,14 @@ class CreditAndSalesImportTest extends TestCase
         $this->postJson(route('api.credit.payments.store', $agreement), [
             'amount' => '347.51',
             'paid_at' => now()->toIso8601String(),
+            'payment_method' => 'cash',
         ])->assertUnprocessable()
             ->assertJsonValidationErrors('amount');
 
         $this->postJson(route('api.credit.payments.store', $agreement), [
             'amount' => '347.50',
             'paid_at' => now()->toIso8601String(),
+            'payment_method' => 'cash',
         ])->assertCreated();
         $this->assertSame('paid', $agreement->fresh()->status);
         $this->assertSame(2, FuelCreditPayment::where('fuel_credit_agreement_id', $agreement->id)->count());
@@ -284,12 +293,14 @@ class CreditAndSalesImportTest extends TestCase
         $this->postJson(route('api.credit.payments.store', $agreement), [
             'installments_count' => 2,
             'paid_at' => now()->toIso8601String(),
+            'payment_method' => 'cash',
         ])->assertUnprocessable()
             ->assertJsonValidationErrors('installments_count');
 
         $this->postJson(route('api.credit.payments.store', $agreement), [
             'installments_count' => 1,
             'paid_at' => now()->toIso8601String(),
+            'payment_method' => 'cash',
         ])->assertCreated();
         $this->assertSame('paid', $agreement->fresh()->status);
     }

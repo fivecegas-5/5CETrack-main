@@ -654,7 +654,7 @@ class FuelCreditController extends Controller
             'amount' => ['required_without:installments_count', 'nullable', 'numeric', 'gt:0', 'max:1000000000'],
             'installments_count' => ['required_without:amount', 'nullable', 'integer', 'between:1,600'],
             'paid_at' => ['required', 'date', 'before_or_equal:now'],
-            'payment_method' => ['nullable', Rule::in(['cash', 'card', 'ewallet', 'bank_transfer', 'other'])],
+            'payment_method' => ['required', Rule::in(['cash', 'card', 'ewallet', 'bank_transfer', 'other'])],
             'reference' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);

@@ -79,8 +79,8 @@ function InstallmentPaymentForm({ agreement, busy, onSubmit }) {
                     </Select>
                 </Field>
                 <Field label="Paid at"><Input defaultValue={localDateTime()} max={localDateTime()} name="paid_at" required type="datetime-local" /></Field>
-                <Field label="Method"><Select name="payment_method"><option value="">Unspecified</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></Select></Field>
-                <Field label="Reference"><Input name="reference" /></Field>
+                <Field label="Method"><Select name="payment_method" required><option disabled value="">Select method</option><option value="cash">Cash</option><option value="card">Card</option><option value="ewallet">E-wallet</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></Select></Field>
+                <Field label="Reference (optional)"><Input name="reference" /></Field>
                 <div className="flex items-end"><Button className="w-full" disabled={busy || !unpaidInstallments.length} type="submit">Record payment</Button></div>
             </form>
         </div>
