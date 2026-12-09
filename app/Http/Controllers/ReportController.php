@@ -17,6 +17,8 @@ use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\CellAlignment;
 use OpenSpout\Common\Entity\Style\CellVerticalAlignment;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\AutoFilter;
+use OpenSpout\Writer\XLSX\Entity\SheetView;
 use OpenSpout\Writer\XLSX\Writer;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -274,7 +276,10 @@ class ReportController extends Controller
                 $writer->openToFile($temporaryPath);
                 $sheet = $writer->getCurrentSheet();
                 $sheet->setName('Sales report');
-                foreach ([20, 22, 18, 18, 16, 12, 18, 18, 20, 22] as $index => $width) {
+                $saleCount = $sales->count();
+                $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+                $sheet->setAutoFilter(new AutoFilter(0, 1, 9, max(1, $saleCount + 1)));
+                foreach ([20, 24, 20, 16, 16, 12, 20, 20, 22, 20] as $index => $width) {
                     $sheet->setColumnWidth($width, $index + 1);
                 }
 

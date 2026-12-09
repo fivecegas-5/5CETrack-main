@@ -80,6 +80,13 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
+        $user = User::query()->where('email', $credentials['email'])->first();
+        if ($user !== null && ! $user->is_active && Hash::check($credentials['password'], $user->password)) {
+            throw ValidationException::withMessages([
+                'email' => 'This account has been deactivated. Contact the station owner.',
+            ]);
+        }
+
         if (! Auth::attempt($credentials + ['is_active' => true], $request->boolean('remember'))) {
             throw ValidationException::withMessages([
                 'email' => 'Those credentials did not match an account.',

@@ -850,10 +850,11 @@ function Sales({ data, root }) {
         : Math.round(totalAmount / Number(termMonths) * 100) / 100;
 
     useEffect(() => {
+        if (activeView !== 'sale') return undefined;
         let cancelled = false;
         const customerUrl = new URL(root.dataset.creditCustomersUrl, window.location.origin);
         customerUrl.searchParams.set('per_page', '100');
-        requestJson(customerUrl)
+        requestJson(customerUrl, { cache: 'no-store' })
             .then((response) => {
                 if (!cancelled) {
                     setCustomers(response.data?.data ?? []);
@@ -864,7 +865,7 @@ function Sales({ data, root }) {
                 if (!cancelled) setCustomersError(error.message);
             });
         return () => { cancelled = true; };
-    }, [root]);
+    }, [activeView, root]);
 
     async function recordCreditSale(event) {
         if (paymentMethod !== 'credit') return;
@@ -1425,8 +1426,8 @@ function Reports({ data, root }) {
                         <legend className="mb-2 text-sm font-semibold text-slate-700">File format</legend>
                         <div className="grid gap-3 sm:grid-cols-2">
                             {[
-                                ['csv', 'Editable CSV', 'A plain spreadsheet-compatible file'],
-                                ['xlsx', 'Excel workbook', 'Formatted workbook with roomier columns'],
+                                ['csv', 'Plain CSV', 'Editable text file; spreadsheet apps choose column widths'],
+                                ['xlsx', 'Formatted Excel workbook', 'Editable workbook with readable columns and filters'],
                             ].map(([format, label, description]) => <label
                                 className={`cursor-pointer rounded-xl border p-3 text-left transition ${exportFormat === format ? 'border-rose-500 bg-rose-50 ring-2 ring-rose-100' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
                                 key={format}
