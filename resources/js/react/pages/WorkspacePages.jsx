@@ -1158,10 +1158,10 @@ function Reports({ data, root }) {
                     </button>
                     {exportMenuOpen && <div className="absolute right-0 top-full z-30 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl" role="menu">
                         <button className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50" onClick={() => { setExportMenuOpen(false); downloadReport('csv'); }} role="menuitem" type="button">
-                            Editable CSV <span className="block text-xs font-normal text-slate-500">Keeps the editable CSV download</span>
+                            Plain CSV <span className="block text-xs font-normal text-slate-500">Spreadsheet apps choose column widths</span>
                         </button>
                         <button className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50" onClick={() => { setExportMenuOpen(false); downloadReport('xlsx'); }} role="menuitem" type="button">
-                            Editable Excel workbook <span className="block text-xs font-normal text-slate-500">Centered text and roomier columns</span>
+                            Formatted Excel workbook <span className="block text-xs font-normal text-slate-500">Readable columns, filters, and a frozen header</span>
                         </button>
                     </div>}
                 </div>

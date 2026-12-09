@@ -17,6 +17,8 @@ use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\CellAlignment;
 use OpenSpout\Common\Entity\Style\CellVerticalAlignment;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\AutoFilter;
+use OpenSpout\Writer\XLSX\Entity\SheetView;
 use OpenSpout\Writer\XLSX\Writer;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -204,9 +206,11 @@ class ReportController extends Controller
 
         return response()->streamDownload(function () use ($sales): void {
             $output = fopen('php://output', 'w');
-            fputcsv($output, ['Branch', 'Date', 'Receipt', 'Fuel', 'Nozzle', 'Liters', 'Price per liter', 'Sales amount', 'Recorded by']);
+            fputcsv($output, ['Branch', 'Date', 'Receipt', 'Fuel', 'Nozzle', 'Liters', 'Price per liter', 'Sales amount', 'Payment method', 'Recorded by']);
+            $totalSalesAmount = 0.0;
 
             foreach ($sales->lazy(500) as $sale) {
+                $totalSalesAmount += (float) $sale->total_amount;
                 fputcsv($output, [
                     $this->safeCsvText($sale->branch->name),
                     $sale->sold_at->toIso8601String(),
@@ -216,10 +220,12 @@ class ReportController extends Controller
                     $sale->liters,
                     $sale->price_per_liter,
                     $sale->total_amount,
+                    $this->safeCsvText($sale->payment_method),
                     $this->safeCsvText($sale->recorder->name),
                 ]);
             }
 
+            fputcsv($output, ['Total sales amount', '', '', '', '', '', '', number_format($totalSalesAmount, 2, '.', ''), '', '']);
             fclose($output);
         }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
@@ -266,7 +272,10 @@ class ReportController extends Controller
                 $writer->openToFile($temporaryPath);
                 $sheet = $writer->getCurrentSheet();
                 $sheet->setName('Sales report');
-                foreach ([20, 22, 18, 18, 16, 12, 18, 18, 22] as $index => $width) {
+                $saleCount = $sales->count();
+                $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+                $sheet->setAutoFilter(new AutoFilter(0, 1, 9, max(1, $saleCount + 1)));
+                foreach ([20, 24, 20, 16, 16, 12, 20, 20, 22, 20] as $index => $width) {
                     $sheet->setColumnWidth($width, $index + 1);
                 }
 
@@ -290,10 +299,13 @@ class ReportController extends Controller
                     'Liters',
                     'Price per liter',
                     'Sales amount',
+                    'Payment method',
                     'Recorded by',
                 ], $headerStyle)->setHeight(28));
 
+                $totalSalesAmount = 0.0;
                 foreach ($sales->lazy(500) as $sale) {
+                    $totalSalesAmount += (float) $sale->total_amount;
                     $writer->addRow(Row::fromValues([
                         $sale->branch->name,
                         $sale->sold_at->format('Y-m-d H:i:s'),
@@ -303,10 +315,23 @@ class ReportController extends Controller
                         (float) $sale->liters,
                         (float) $sale->price_per_liter,
                         (float) $sale->total_amount,
+                        $sale->payment_method ?? '',
                         $sale->recorder->name,
                     ], $dataStyle)->setHeight(24));
                 }
 
+                $writer->addRow(Row::fromValues([
+                    'Total sales amount',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    $totalSalesAmount,
+                    '',
+                    '',
+                ], $dataStyle)->setHeight(24));
                 $writer->close();
                 if (readfile($temporaryPath) === false) {
                     throw new \RuntimeException('Unable to stream the sales spreadsheet.');
