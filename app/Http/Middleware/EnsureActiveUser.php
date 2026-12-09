@@ -22,9 +22,12 @@ class EnsureActiveUser
             $request->session()->regenerateToken();
 
             return redirect()->route('login')->withErrors([
-                'email' => $retiredManager
-                    ? 'Manager accounts are no longer supported. Contact the owner.'
-                    : 'This account is inactive or is not assigned to a branch. Contact the owner.',
+                'email' => match (true) {
+                    $retiredManager => 'Manager accounts are no longer supported. Contact the owner.',
+                    ! $user->is_active => 'This account has been deactivated. Contact the station owner.',
+                    $unassigned => 'This account is not assigned to a branch. Contact the station owner.',
+                    default => 'This account cannot access the station. Contact the station owner.',
+                },
             ]);
         }
 

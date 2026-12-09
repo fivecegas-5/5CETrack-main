@@ -48,8 +48,10 @@ export function FuelCredit({ root }) {
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
+        const customerUrl = new URL(root.dataset.creditCustomersUrl, window.location.origin);
+        customerUrl.searchParams.set('per_page', '100');
         const [customerResponse, agreementResponse, workspace] = await Promise.all([
-            requestJson(root.dataset.creditCustomersUrl),
+            requestJson(customerUrl, { cache: 'no-store' }),
             requestJson(root.dataset.creditAgreementsUrl),
             requestJson(root.dataset.workspaceUrl),
         ]);
@@ -64,8 +66,10 @@ export function FuelCredit({ root }) {
 
     useEffect(() => {
         let cancelled = false;
+        const customerUrl = new URL(root.dataset.creditCustomersUrl, window.location.origin);
+        customerUrl.searchParams.set('per_page', '100');
         Promise.all([
-            requestJson(root.dataset.creditCustomersUrl),
+            requestJson(customerUrl, { cache: 'no-store' }),
             requestJson(root.dataset.creditAgreementsUrl),
             requestJson(root.dataset.workspaceUrl),
         ]).then(([customerResponse, agreementResponse, workspace]) => {

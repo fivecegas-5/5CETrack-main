@@ -94,6 +94,39 @@ class FuelOperationsTest extends TestCase
         ])->assertRedirect(route('dashboard'));
     }
 
+    public function test_staff_can_request_a_password_reset_for_their_own_email_address(): void
+    {
+        Notification::fake();
+        [$branch] = $this->branches();
+        $staff = User::factory()->create([
+            'role' => UserRole::Staff,
+            'branch_id' => $branch->id,
+            'email' => 'staff-reset@example.test',
+        ]);
+
+        $this->post(route('password.email'), ['email' => $staff->email])
+            ->assertRedirect()
+            ->assertSessionHas('status');
+
+        $token = null;
+        Notification::assertSentTo($staff, ResetPassword::class, function (ResetPassword $notification) use (&$token): bool {
+            $token = $notification->token;
+
+            return true;
+        });
+        $this->assertNotNull($token);
+
+        $this->post(route('password.update'), [
+            'token' => $token,
+            'email' => $staff->email,
+            'password' => 'new-staff-password',
+            'password_confirmation' => 'new-staff-password',
+        ])->assertRedirect(route('login'))
+            ->assertSessionHas('status');
+
+        $this->assertTrue(Hash::check('new-staff-password', $staff->fresh()->password));
+    }
+
     public function test_owner_can_recover_a_forgotten_email_and_reset_password_from_the_local_console(): void
     {
         [$branch] = $this->branches();
@@ -1261,7 +1294,9 @@ class FuelOperationsTest extends TestCase
             ->assertHeader('content-type', 'text/csv; charset=UTF-8')
             ->assertStreamed();
         $csv = $csvResponse->streamedContent();
+        $this->assertStringContainsString('Payment method', $csv);
         $this->assertStringContainsString('SHIFT-001', $csv);
+        $this->assertStringContainsString('Total sales amount', $csv);
         $this->assertStringContainsString('MONTH-FIRST-001', $csv);
         $this->assertStringContainsString('MONTH-LAST-001', $csv);
         $this->assertStringNotContainsString('PREVIOUS-MONTH-001', $csv);
@@ -1286,10 +1321,14 @@ class FuelOperationsTest extends TestCase
         $this->assertNotFalse($worksheet);
         $this->assertNotFalse($styles);
         $this->assertStringContainsString('width="20"', $worksheet);
+        $this->assertStringContainsString('Payment method', $worksheet);
+        $this->assertStringContainsString('Total sales amount', $worksheet);
         $this->assertStringContainsString('SHIFT-001', $worksheet);
         $this->assertStringContainsString('MONTH-FIRST-001', $worksheet);
         $this->assertStringContainsString('MONTH-LAST-001', $worksheet);
         $this->assertStringNotContainsString('PREVIOUS-MONTH-001', $worksheet);
+        $this->assertStringContainsString('autoFilter ref="A1:J', $worksheet);
+        $this->assertStringContainsString('ySplit="1"', $worksheet);
         $this->assertStringContainsString('horizontal="center"', $styles);
         $this->assertStringContainsString('vertical="center"', $styles);
     }
@@ -1305,8 +1344,12 @@ class FuelOperationsTest extends TestCase
             ->assertRedirect(route('users.index'));
         $this->assertFalse($staff->fresh()->is_active);
         $this->post('/logout')->assertRedirect(route('login'));
-        $this->post('/login', ['email' => $staff->email, 'password' => 'password'])
-            ->assertSessionHasErrors('email');
+        $this->from(route('login'))->post('/login', ['email' => $staff->email, 'password' => 'password'])
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors(['email' => 'This account has been deactivated. Contact the station owner.']);
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertSee('data-error="This account has been deactivated. Contact the station owner."', false);
 
         $this->actingAs($manager)->patch(route('users.status', $remoteStaff), ['is_active' => false])
             ->assertNotFound();
